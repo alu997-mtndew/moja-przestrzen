@@ -187,7 +187,7 @@ struct AmbientBackground: View {
                 withTransaction(Transaction(animation: nil)) { themeBlend = 1 }
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: ProcessInfo.powerStateDidChangeNotification)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name.NSProcessInfoPowerStateDidChange)) { _ in
             lowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
         }
     }
