@@ -21,6 +21,29 @@ enum SpacePalette {
         }
     }
 
+    // Each segment gets its own pair of restrained colours.
+    // These are purely visual: persisted Segment and NoteKind identities stay unchanged.
+    static func ambientTones(for segment: Segment) -> (first: Color, second: Color) {
+        switch segment {
+        case .title:
+            return (adaptive(0xBBD0C7, 0x36554C), adaptive(0xD4CADC, 0x514661))
+        case .daily:
+            return (adaptive(0xA6CBAF, 0x345D49), adaptive(0xC6D9BB, 0x496548))
+        case .weekly:
+            return (adaptive(0xC2B6E9, 0x514574), adaptive(0xDDC8E8, 0x634A6A))
+        case .problems:
+            return (adaptive(0xB4C7E4, 0x395575), adaptive(0xC5D8DB, 0x3E6265))
+        case .behavior:
+            return (adaptive(0xA3D1CE, 0x285F62), adaptive(0xC7DAC8, 0x48664B))
+        case .commandments:
+            return (adaptive(0xE2B8C6, 0x754459), adaptive(0xE6CFD6, 0x63445C))
+        case .ideas:
+            return (adaptive(0xE8D0A7, 0x776038), adaptive(0xE4C6B3, 0x754F43))
+        case .archive:
+            return (adaptive(0xB8CED7, 0x3A5867), adaptive(0xCDD3DB, 0x4B5268))
+        }
+    }
+
     private static func adaptive(_ light: UInt32, _ dark: UInt32) -> Color {
         Color(uiColor: UIColor { traits in
             let rgb = traits.userInterfaceStyle == .dark ? dark : light
@@ -101,57 +124,116 @@ extension View {
 }
 
 
-// Two very slow colour washes add depth without adding visual clutter.
-// Timeline updates are deliberately capped at 15 fps; the rest of the app
-// retains its normal frame rate and this view never intercepts gestures.
+// Native compositing animations replace the old 15 Hz TimelineView.
+// Only the active theme and (briefly) the outgoing theme are composited.
+// This keeps the gradient motion fluid without updating the entire SwiftUI tree 15 times/second.
 struct AmbientBackground: View {
-    var paused = false
+    let segment: Segment
+    var paused: Bool = false
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @State private var lowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
+    @State private var displayedTheme: Segment
+    @State private var outgoingTheme: Segment?
+    @State private var themeBlend = 1.0
+    @State private var drifting = false
 
-    private var shouldAnimate: Bool {
+    init(segment: Segment, paused: Bool = false) {
+        self.segment = segment
+        self.paused = paused
+        _displayedTheme = State(initialValue: segment)
+    }
+
+    private var shouldDrift: Bool {
         !paused && !reduceMotion && !lowPowerMode && scenePhase == .active
     }
 
     var body: some View {
         GeometryReader { geometry in
-            TimelineView(.animation(minimumInterval: 1.0 / 15.0, paused: !shouldAnimate)) { context in
-                let time = shouldAnimate ? context.date.timeIntervalSinceReferenceDate : 0
-                let radius = max(geometry.size.width, geometry.size.height) * 0.70
+            ZStack {
+                SpacePalette.background
 
-                ZStack {
-                    SpacePalette.background
-
-                    RadialGradient(
-                        colors: [SpacePalette.lavender.opacity(0.30), .clear],
-                        center: UnitPoint(
-                            x: CGFloat(0.17 + 0.07 * sin(time / 22)),
-                            y: CGFloat(0.18 + 0.05 * cos(time / 29))
-                        ),
-                        startRadius: 0,
-                        endRadius: radius
-                    )
-
-                    RadialGradient(
-                        colors: [SpacePalette.sage.opacity(0.23), .clear],
-                        center: UnitPoint(
-                            x: CGFloat(0.83 + 0.07 * cos(time / 27)),
-                            y: CGFloat(0.85 + 0.06 * sin(time / 24))
-                        ),
-                        startRadius: 0,
-                        endRadius: radius
-                    )
+                if let outgoingTheme, outgoingTheme != displayedTheme {
+                    themeLayer(outgoingTheme, size: geometry.size)
+                        .opacity(1 - themeBlend)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                themeLayer(displayedTheme, size: geometry.size)
+                    .opacity(themeBlend)
             }
+            .frame(width: geometry.size.width, height: geometry.size.height)
+            .clipped()
         }
         .ignoresSafeArea()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
-        .onReceive(NotificationCenter.default.publisher(for: ProcessInfo.powerStateDidChangeNotification)) { _ in
+        .onAppear { updateDrift() }
+        .onChange(of: segment) { destination in
+            guard destination != displayedTheme else { return }
+            // Prevent the parent page spring from affecting colour setup.
+            withTransaction(Transaction(animation: nil)) {
+                outgoingTheme = displayedTheme
+                displayedTheme = destination
+                themeBlend = 0
+            }
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.86)) {
+                themeBlend = 1
+            }
+        }
+        .onChange(of: shouldDrift) { _ in updateDrift() }
+        .onChange(of: reduceMotion) { isEnabled in
+            if isEnabled {
+                withTransaction(Transaction(animation: nil)) { themeBlend = 1 }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name.NSProcessInfoPowerStateDidChange)) { _ in
             lowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
+        }
+    }
+
+    private func themeLayer(_ page: Segment, size: CGSize) -> some View {
+        let tones = SpacePalette.ambientTones(for: page)
+        let radius = max(size.width, size.height) * 0.73
+
+        return ZStack {
+            RadialGradient(
+                colors: [tones.first.opacity(0.46), tones.first.opacity(0.16), .clear],
+                center: .center,
+                startRadius: 0,
+                endRadius: radius
+            )
+            .frame(width: size.width * 1.55, height: size.height * 1.42)
+            .position(
+                x: size.width * (drifting ? 0.38 : 0.23),
+                y: size.height * (drifting ? 0.26 : 0.17)
+            )
+
+            RadialGradient(
+                colors: [tones.second.opacity(0.36), tones.second.opacity(0.11), .clear],
+                center: .center,
+                startRadius: 0,
+                endRadius: radius
+            )
+            .frame(width: size.width * 1.55, height: size.height * 1.42)
+            .position(
+                x: size.width * (drifting ? 0.71 : 0.87),
+                y: size.height * (drifting ? 0.78 : 0.90)
+            )
+        }
+        .frame(width: size.width, height: size.height)
+    }
+
+    private func updateDrift() {
+        if shouldDrift {
+            // Long, very gentle GPU-friendly gradient movement.
+            withAnimation(.easeInOut(duration: 19).repeatForever(autoreverses: true)) {
+                drifting = true
+            }
+        } else {
+            withTransaction(Transaction(animation: nil)) {
+                drifting = false
+            }
         }
     }
 }

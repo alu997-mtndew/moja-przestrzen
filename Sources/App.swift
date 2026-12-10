@@ -15,7 +15,7 @@ struct HomeView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @State private var expanded = false
-    @GestureState(resetTransaction: Transaction(animation: .interactiveSpring(response: 0.48, dampingFraction: 0.87)))
+    @GestureState(resetTransaction: Transaction(animation: .interactiveSpring(response: 0.38, dampingFraction: 0.94)))
     private var dragX: CGFloat = 0
     @State private var now = Date()
     @State private var editor: EditorDraft?
@@ -43,13 +43,18 @@ struct HomeView: View {
         }
     }
     private var pageAnimation: Animation? {
-        reduceMotion ? nil : .interactiveSpring(response: 0.48, dampingFraction: 0.87)
+        reduceMotion ? nil : .interactiveSpring(response: 0.38, dampingFraction: 0.94)
+    }
+
+    // Vertical reveals settle softly while horizontal paging stays responsive.
+    private var panelAnimation: Animation? {
+        reduceMotion ? nil : .spring(response: 0.46, dampingFraction: 0.94)
     }
 
     private var entryAnimation: Animation? { reduceMotion ? nil : .easeInOut(duration: 0.26) }
 
     private var panelTransition: AnyTransition {
-        reduceMotion ? .identity : .offset(y: 28).combined(with: .opacity)
+        reduceMotion ? .identity : .offset(y: 24).combined(with: .opacity)
     }
 
     var body: some View {
@@ -65,7 +70,7 @@ struct HomeView: View {
             }
             if segment != .title { navigation }
         }
-        .background { AmbientBackground(paused: editor != nil || exporting || importing) }
+        .background { AmbientBackground(segment: segment, paused: editor != nil || exporting || importing) }
         .tint(SpacePalette.accent)
         .onAppear { now = Date() }
         .onChange(of: scenePhase) { phase in
@@ -130,11 +135,11 @@ struct HomeView: View {
                 ForEach(Segment.allCases) { page in
                     let distance = CGFloat(page.rawValue - segment.rawValue)
                     let offset = reduceMotion ? 0 : distance * width + dragX
-                    let visibility = max(0, 1 - abs((offset / max(1, width))) * 0.75)
+                    let visibility = max(0, 1 - abs((offset / max(1, width))) * 0.48)
                     heading(page)
                         .frame(width: width, height: geometry.size.height)
                         .offset(x: offset)
-                        .scaleEffect(reduceMotion ? 1 : 0.975 + 0.025 * visibility)
+                        .scaleEffect(reduceMotion ? 1 : 0.990 + 0.010 * visibility)
                         .opacity(reduceMotion ? (distance == 0 ? 1 : 0) : visibility)
                         .accessibilityHidden(distance != 0)
                         .allowsHitTesting(distance == 0)
@@ -339,7 +344,7 @@ struct HomeView: View {
     }
 
     private func pageGesture(size: CGSize, expanded isExpanded: Bool) -> some Gesture {
-        DragGesture(minimumDistance: 18)
+        DragGesture(minimumDistance: 12)
             .updating($dragX) { value, offset, transaction in
                 let x = value.translation.width
                 let y = value.translation.height
@@ -386,7 +391,7 @@ struct HomeView: View {
 
     private func setExpanded(_ value: Bool) {
         now = Date()
-        withAnimation(pageAnimation) { expanded = value }
+        withAnimation(panelAnimation) { expanded = value }
     }
 
     private func save(_ draft: EditorDraft) -> Bool {

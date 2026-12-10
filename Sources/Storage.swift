@@ -10,7 +10,7 @@ enum Segment: Int, CaseIterable, Identifiable {
         case .weekly: "Tygodniowe"
         case .problems: "Do przespania"
         case .behavior: "Moje zachowania"
-        case .commandments: "Przykazania Martyny kochania"
+        case .commandments: "Romantyzm"
         case .ideas: "Myśli i pomysły"
         case .archive: "Archiwum"
         }
