@@ -15,8 +15,6 @@ struct HomeView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @State private var expanded = false
-    @GestureState(resetTransaction: Transaction(animation: .interactiveSpring(response: 0.38, dampingFraction: 0.94)))
-    private var dragX: CGFloat = 0
     @State private var now = Date()
     @State private var editor: EditorDraft?
     @State private var pendingDelete: Deletion?
@@ -68,9 +66,17 @@ struct HomeView: View {
             } else {
                 overview.transition(reduceMotion ? .identity : .offset(y: -18).combined(with: .opacity))
             }
-            if segment != .title { navigation }
+            // Keep the viewport height stable even while the title page is visible.
+            navigation
+                .opacity(segment == .title ? 0 : 1)
+                .allowsHitTesting(segment != .title)
+                .accessibilityHidden(segment == .title)
         }
-        .background { AmbientBackground(segment: segment, paused: editor != nil || exporting || importing) }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background {
+            AmbientBackground(segment: segment, paused: editor != nil || exporting || importing)
+                .ignoresSafeArea()
+        }
         .tint(SpacePalette.accent)
         .onAppear { now = Date() }
         .onChange(of: scenePhase) { phase in
@@ -128,27 +134,51 @@ struct HomeView: View {
         Binding(get: { pendingImport != nil }, set: { if !$0 { pendingImport = nil } })
     }
 
+    private var pageSelection: Binding<Int> {
+        Binding(
+            get: { segment.rawValue },
+            set: { index in
+                guard let destination = Segment(rawValue: index),
+                      destination != segment else { return }
+                // Native paging already drives the transition and deceleration.
+                // Do not start a second SwiftUI spring when the finger is released.
+                lastSegment = destination.rawValue
+                now = Date()
+            }
+        )
+    }
+
     private var overview: some View {
         GeometryReader { geometry in
-            let width = geometry.size.width
-            ZStack {
+            TabView(selection: pageSelection) {
                 ForEach(Segment.allCases) { page in
-                    let distance = CGFloat(page.rawValue - segment.rawValue)
-                    let offset = reduceMotion ? 0 : distance * width + dragX
-                    let visibility = max(0, 1 - abs((offset / max(1, width))) * 0.48)
                     heading(page)
-                        .frame(width: width, height: geometry.size.height)
-                        .offset(x: offset)
-                        .scaleEffect(reduceMotion ? 1 : 0.990 + 0.010 * visibility)
-                        .opacity(reduceMotion ? (distance == 0 ? 1 : 0) : visibility)
-                        .accessibilityHidden(distance != 0)
-                        .allowsHitTesting(distance == 0)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .contentShape(Rectangle())
+                        .tag(page.rawValue)
                 }
             }
-            .frame(width: width, height: geometry.size.height)
-            .contentShape(Rectangle())
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            .indexViewStyle(.page(backgroundDisplayMode: .never))
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 16)
+                    .onEnded { value in
+                        let x = value.translation.width
+                        let y = value.translation.height
+                        guard abs(y) > abs(x) * 1.2 else { return }
+                        if segment == .title {
+                            let start = value.startLocation
+                            if abs(start.x - geometry.size.width / 2) < geometry.size.width * 0.30,
+                               abs(start.y - geometry.size.height / 2) < geometry.size.height * 0.24,
+                               y > 48 {
+                                go(to: .daily)
+                            }
+                        } else if y < -45 {
+                            setExpanded(true)
+                        }
+                    }
+            )
             .clipped()
-            .gesture(pageGesture(size: geometry.size, expanded: false))
         }
     }
 
@@ -158,6 +188,7 @@ struct HomeView: View {
                 Text(page.name)
                     .font(.system(.largeTitle, design: .serif).weight(.semibold))
                     .foregroundStyle(SpacePalette.ink)
+                    .spaceTitleGlow(for: page)
                     .multilineTextAlignment(.center)
                     .padding(24)
             }
@@ -169,6 +200,7 @@ struct HomeView: View {
                     .font(.system(.largeTitle, design: .serif).weight(.semibold))
                     .accessibilityAddTraits(.isHeader)
                     .foregroundStyle(SpacePalette.ink)
+                    .spaceTitleGlow(for: page)
                 if page == .daily || page == .weekly {
                     Text((page == .daily ? Period.daily : .weekly).label(now))
                         .font(.subheadline)
@@ -179,7 +211,7 @@ struct HomeView: View {
             .padding(.horizontal, 24)
             .padding(.vertical, 38)
             .frame(maxWidth: 360)
-            .background(SpacePalette.tint(for: page), in: RoundedRectangle(cornerRadius: 32))
+            .background(SpacePalette.titleSurface(for: page), in: RoundedRectangle(cornerRadius: 32))
             .padding(.horizontal, 24)
         }
     }
@@ -190,6 +222,7 @@ struct HomeView: View {
                 Text(segment.name)
                     .font(.system(.title2, design: .serif).weight(.semibold))
                     .foregroundStyle(SpacePalette.ink)
+                    .spaceTitleGlow(for: segment)
                     .accessibilityAddTraits(.isHeader)
                 if let period {
                     Text(period.label(now)).font(.footnote).foregroundStyle(SpacePalette.muted)
@@ -343,28 +376,15 @@ struct HomeView: View {
             .accessibilityLabel(name)
     }
 
+    // Only the header and bottom controls use this gesture. The native
+    // pager owns horizontal movement on overview pages; List owns row gestures.
     private func pageGesture(size: CGSize, expanded isExpanded: Bool) -> some Gesture {
         DragGesture(minimumDistance: 12)
-            .updating($dragX) { value, offset, transaction in
-                let x = value.translation.width
-                let y = value.translation.height
-                guard size.width > 0, !isExpanded, segment != .title, !reduceMotion,
-                      abs(x) > abs(y) else { return }
-                transaction.animation = nil
-                let atEnd = segment == .archive && x < 0
-                offset = min(size.width, max(-size.width, x)) * (atEnd ? 0.18 : 1)
-            }
             .onEnded { value in
                 let x = value.translation.width
                 let y = value.translation.height
-                if segment == .title {
-                    let start = value.startLocation
-                    if abs(start.x - size.width / 2) < size.width * 0.30,
-                       abs(start.y - size.height / 2) < size.height * 0.24,
-                       y > max(48, abs(x)) {
-                        go(to: .daily)
-                    }
-                } else if abs(x) > abs(y) * 1.2 {
+                guard segment != .title else { return }
+                if abs(x) > abs(y) * 1.2 {
                     let projected = value.predictedEndTranslation.width
                     if abs(x) > 48 || (abs(x) > 26 && abs(projected) > 105) {
                         move(x < 0 ? 1 : -1)
