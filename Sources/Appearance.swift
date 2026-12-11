@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 enum SpacePalette {
-    static let background = adaptive(0xF7F4EF, 0x1B2123)
+    static let background = adaptive(0xF7F4EF, 0x171C1F)
     static let surface = adaptive(0xFFFDF9, 0x242C2F)
     static let ink = adaptive(0x353D42, 0xF1EEE7)
     static let muted = adaptive(0x465054, 0xBAC4C3)
@@ -18,6 +18,14 @@ enum SpacePalette {
         case .title, .daily, .archive: sage
         case .weekly, .ideas: lavender
         case .problems, .behavior, .commandments: peach
+        }
+    }
+
+    static func titleSurface(for segment: Segment) -> Color {
+        switch segment {
+        case .title, .daily, .archive: adaptive(0xB6C7B0, 0x293A31)
+        case .weekly, .ideas: adaptive(0xDAD1E9, 0x383145)
+        case .problems, .behavior, .commandments: adaptive(0xE6C6BE, 0x423236)
         }
     }
 
@@ -124,115 +132,231 @@ extension View {
 }
 
 
-// Native compositing animations replace the old 15 Hz TimelineView.
-// Only the active theme and (briefly) the outgoing theme are composited.
-// This keeps the gradient motion fluid without updating the entire SwiftUI tree 15 times/second.
+// A subtle halo around headings, not around body text.
+private struct TitleGlow: ViewModifier {
+    let segment: Segment
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        content
+            .shadow(color: colorScheme == .dark ? Color.white.opacity(0.16) : .clear, radius: 3)
+            .shadow(color: colorScheme == .dark ? SpacePalette.ambientTones(for: segment).first.opacity(0.70) : .clear, radius: 13)
+    }
+}
+
+extension View {
+    func spaceTitleGlow(for segment: Segment) -> some View {
+        modifier(TitleGlow(segment: segment))
+    }
+}
+
+// One opaque, full-viewport surface. No oversized translated rectangles,
+// clipped gradient edges, per-frame SwiftUI state updates or theme-view swaps.
 struct AmbientBackground: View {
     let segment: Segment
-    var paused: Bool = false
-
+    var paused = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.colorScheme) private var colorScheme
     @State private var lowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
-    @State private var displayedTheme: Segment
-    @State private var outgoingTheme: Segment?
-    @State private var themeBlend = 1.0
-    @State private var drifting = false
-
-    init(segment: Segment, paused: Bool = false) {
-        self.segment = segment
-        self.paused = paused
-        _displayedTheme = State(initialValue: segment)
-    }
-
-    private var shouldDrift: Bool {
-        !paused && !reduceMotion && !lowPowerMode && scenePhase == .active
-    }
 
     var body: some View {
-        GeometryReader { geometry in
-            ZStack {
-                SpacePalette.background
-
-                if let outgoingTheme, outgoingTheme != displayedTheme {
-                    themeLayer(outgoingTheme, size: geometry.size)
-                        .opacity(1 - themeBlend)
-                }
-
-                themeLayer(displayedTheme, size: geometry.size)
-                    .opacity(themeBlend)
-            }
-            .frame(width: geometry.size.width, height: geometry.size.height)
-            .clipped()
-        }
-        .ignoresSafeArea()
+        AmbientLayerView(
+            segment: segment,
+            dark: colorScheme == .dark,
+            animateColors: !reduceMotion && scenePhase == .active,
+            drift: !paused && !reduceMotion && !lowPowerMode && scenePhase == .active
+        )
         .allowsHitTesting(false)
         .accessibilityHidden(true)
-        .onAppear { updateDrift() }
-        .onChange(of: segment) { destination in
-            guard destination != displayedTheme else { return }
-            // Prevent the parent page spring from affecting colour setup.
-            withTransaction(Transaction(animation: nil)) {
-                outgoingTheme = displayedTheme
-                displayedTheme = destination
-                themeBlend = 0
-            }
-            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.86)) {
-                themeBlend = 1
-            }
-        }
-        .onChange(of: shouldDrift) { _ in updateDrift() }
-        .onChange(of: reduceMotion) { isEnabled in
-            if isEnabled {
-                withTransaction(Transaction(animation: nil)) { themeBlend = 1 }
-            }
-        }
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name.NSProcessInfoPowerStateDidChange)) { _ in
             lowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
         }
     }
+}
 
-    private func themeLayer(_ page: Segment, size: CGSize) -> some View {
-        let tones = SpacePalette.ambientTones(for: page)
-        let radius = max(size.width, size.height) * 0.73
+private struct AmbientLayerView: UIViewRepresentable {
+    let segment: Segment
+    let dark: Bool
+    let animateColors: Bool
+    let drift: Bool
 
-        return ZStack {
-            RadialGradient(
-                colors: [tones.first.opacity(0.46), tones.first.opacity(0.16), .clear],
-                center: .center,
-                startRadius: 0,
-                endRadius: radius
-            )
-            .frame(width: size.width * 1.55, height: size.height * 1.42)
-            .position(
-                x: size.width * (drifting ? 0.38 : 0.23),
-                y: size.height * (drifting ? 0.26 : 0.17)
-            )
+    func makeUIView(context: Context) -> AmbientSurface {
+        let view = AmbientSurface(frame: .zero)
+        view.apply(segment: segment, dark: dark, animateColors: false, drift: drift)
+        return view
+    }
 
-            RadialGradient(
-                colors: [tones.second.opacity(0.36), tones.second.opacity(0.11), .clear],
-                center: .center,
-                startRadius: 0,
-                endRadius: radius
-            )
-            .frame(width: size.width * 1.55, height: size.height * 1.42)
-            .position(
-                x: size.width * (drifting ? 0.71 : 0.87),
-                y: size.height * (drifting ? 0.78 : 0.90)
-            )
+    func updateUIView(_ uiView: AmbientSurface, context: Context) {
+        uiView.apply(segment: segment, dark: dark, animateColors: animateColors, drift: drift)
+    }
+}
+
+private final class AmbientSurface: UIView {
+    private let base = CAGradientLayer()
+    private let first = CAGradientLayer()
+    private let second = CAGradientLayer()
+    private let lights = (0..<7).map { _ in CAGradientLayer() }
+    // Normalized, nonrepeating anchor positions; tiny points never obscure text.
+    private let anchors: [CGPoint] = [
+        CGPoint(x: 0.13, y: 0.19), CGPoint(x: 0.75, y: 0.13),
+        CGPoint(x: 0.86, y: 0.36), CGPoint(x: 0.25, y: 0.61),
+        CGPoint(x: 0.68, y: 0.72), CGPoint(x: 0.13, y: 0.88),
+        CGPoint(x: 0.87, y: 0.91)
+    ]
+    private var currentTheme: Segment?
+    private var currentDark: Bool?
+    private var drifting = false
+    private var lastSize: CGSize = .zero
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        isAccessibilityElement = false
+        clipsToBounds = true
+        isOpaque = true
+
+        base.startPoint = CGPoint(x: 0.1, y: 0)
+        base.endPoint = CGPoint(x: 0.9, y: 1)
+        layer.addSublayer(base)
+
+        for (index, wash) in [first, second].enumerated() {
+            wash.type = .radial
+            wash.locations = [0, 0.46, 1]
+            wash.startPoint = index == 0 ? CGPoint(x: 0.18, y: 0.14) : CGPoint(x: 0.83, y: 0.86)
+            wash.endPoint = index == 0 ? CGPoint(x: 1.15, y: 0.90) : CGPoint(x: -0.15, y: 0.12)
+            layer.addSublayer(wash)
         }
-        .frame(width: size.width, height: size.height)
+
+        for light in lights {
+            light.type = .radial
+            light.locations = [0, 0.12, 0.42, 1]
+            light.startPoint = CGPoint(x: 0.5, y: 0.5)
+            light.endPoint = CGPoint(x: 1, y: 1)
+            layer.addSublayer(light)
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        base.frame = bounds
+        first.frame = bounds
+        second.frame = bounds
+
+        if bounds.size != lastSize, bounds.width > 0, bounds.height > 0 {
+            lastSize = bounds.size
+            for (index, light) in lights.enumerated() {
+                let diameter: CGFloat = [15, 23, 18, 12, 26, 17, 21][index]
+                light.bounds = CGRect(x: 0, y: 0, width: diameter, height: diameter)
+                light.removeAnimation(forKey: "drift")
+                light.speed = 1
+                light.timeOffset = 0
+                light.beginTime = 0
+                light.position = lightPositions(index)[0]
+            }
+        }
+        CATransaction.commit()
+        updateDrift()
+    }
+
+    func apply(segment: Segment, dark: Bool, animateColors: Bool, drift: Bool) {
+        if currentTheme != segment || currentDark != dark {
+            let traits = UITraitCollection(userInterfaceStyle: dark ? .dark : .light)
+            let tones = SpacePalette.ambientTones(for: segment)
+            let a = UIColor(tones.first).resolvedColor(with: traits)
+            let b = UIColor(tones.second).resolvedColor(with: traits)
+            let background = UIColor(SpacePalette.background).resolvedColor(with: traits)
+
+            // Capture the presentation colours when a transition is interrupted.
+            // Rapid swipes continue from the visible colour, never an old palette.
+            let animate = animateColors && currentTheme != nil
+            let bottom = background
+            setColors(base, [background.cgColor, bottom.cgColor], animated: animate)
+            setColors(first, [a.withAlphaComponent(dark ? 0.37 : 0.34).cgColor,
+                              a.withAlphaComponent(0.12).cgColor,
+                              a.withAlphaComponent(0).cgColor], animated: animate)
+            setColors(second, [b.withAlphaComponent(dark ? 0.29 : 0.26).cgColor,
+                               b.withAlphaComponent(0.09).cgColor,
+                               b.withAlphaComponent(0).cgColor], animated: animate)
+
+            let point = dark ? UIColor.white : a
+            for (index, light) in lights.enumerated() {
+                let strength = dark ? (index.isMultiple(of: 3) ? 0.38 : 0.25) : 0.12
+                setColors(light, [point.withAlphaComponent(strength).cgColor,
+                                  point.withAlphaComponent(strength * 0.65).cgColor,
+                                  point.withAlphaComponent(strength * 0.12).cgColor,
+                                  point.withAlphaComponent(0).cgColor], animated: false)
+            }
+            currentTheme = segment
+            currentDark = dark
+        }
+
+        if !animateColors {
+            for gradient in [base, first, second] { gradient.removeAnimation(forKey: "palette") }
+        }
+        drifting = drift
+        updateDrift()
+    }
+
+    private func setColors(_ gradient: CAGradientLayer, _ colors: [CGColor], animated: Bool) {
+        let previous = gradient.presentation()?.colors ?? gradient.colors
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        gradient.colors = colors
+        CATransaction.commit()
+        if animated, let previous {
+            let fade = CABasicAnimation(keyPath: "colors")
+            fade.fromValue = previous
+            fade.toValue = colors
+            fade.duration = 0.72
+            fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            gradient.add(fade, forKey: "palette")
+        } else {
+            gradient.removeAnimation(forKey: "palette")
+        }
+    }
+
+    private func lightPositions(_ index: Int) -> [CGPoint] {
+        let anchor = anchors[index]
+        let x = bounds.width * anchor.x
+        let y = bounds.height * anchor.y
+        let dx = bounds.width * (index.isMultiple(of: 2) ? 0.045 : 0.065)
+        let dy = bounds.height * 0.027
+        return [CGPoint(x: x, y: y),
+                CGPoint(x: x + dx, y: y - dy),
+                CGPoint(x: x + dx * 0.3, y: y - dy * 2),
+                CGPoint(x: x - dx, y: y - dy * 0.5),
+                CGPoint(x: x, y: y)]
     }
 
     private func updateDrift() {
-        if shouldDrift {
-            // Long, very gentle GPU-friendly gradient movement.
-            withAnimation(.easeInOut(duration: 19).repeatForever(autoreverses: true)) {
-                drifting = true
-            }
-        } else {
-            withTransaction(Transaction(animation: nil)) {
-                drifting = false
+        guard lastSize.width > 0, lastSize.height > 0 else { return }
+        for (index, light) in lights.enumerated() {
+            if drifting {
+                if light.animation(forKey: "drift") == nil {
+                    let animation = CAKeyframeAnimation(keyPath: "position")
+                    animation.values = lightPositions(index).map { NSValue(cgPoint: $0) }
+                    animation.calculationMode = .cubic
+                    animation.duration = 34 + Double(index) * 5
+                    animation.repeatCount = .infinity
+                    animation.timingFunction = CAMediaTimingFunction(name: .linear)
+                    light.add(animation, forKey: "drift")
+                }
+                if light.speed == 0 {
+                    let pausedTime = light.timeOffset
+                    light.speed = 1
+                    light.timeOffset = 0
+                    light.beginTime = 0
+                    light.beginTime = light.convertTime(CACurrentMediaTime(), from: nil) - pausedTime
+                }
+            } else if light.speed != 0, light.animation(forKey: "drift") != nil {
+                let pausedTime = light.convertTime(CACurrentMediaTime(), from: nil)
+                light.speed = 0
+                light.timeOffset = pausedTime
             }
         }
     }
