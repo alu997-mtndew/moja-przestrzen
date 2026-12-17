@@ -1,138 +1,213 @@
 import SwiftUI
 import UIKit
 
-enum SpacePalette {
-    static let background = adaptive(0xF7F4EF, 0x101A20)
-    static let surface = adaptive(0xFFFEFA, 0x1C292F)
-    static let ink = adaptive(0x1C3437, 0xF1EEE7)
-    static let muted = adaptive(0x465054, 0xBAC4C3)
-    static let border = adaptive(0xE5DED4, 0x3B4749)
-    static let sage = adaptive(0xC5DECF, 0x304C46)
-    static let lavender = adaptive(0xE2DAF4, 0x443B56)
-    static let peach = adaptive(0xF5D6CA, 0x553C41)
-    static let accent = adaptive(0x406052, 0xC4D9C1)
-    static let destructive = adaptive(0x953E42, 0xA54B50)
+struct SpacePalette: Equatable {
+    var settings = AppearanceSettings()
 
-    static func tint(for segment: Segment) -> Color {
-        switch segment {
-        case .title, .daily, .archive: sage
-        case .weekly, .ideas: lavender
-        case .problems, .behavior, .commandments: peach
-        }
+    struct Colors {
+        let background: UInt32, surface: UInt32, ink: UInt32, muted: UInt32, border: UInt32, accent: UInt32
+        let segments: [UInt32]
     }
 
-    // Each segment gets its own pair of restrained colours.
-    // These are purely visual: persisted Segment and NoteKind identities stay unchanged.
-    static func ambientTones(for segment: Segment) -> (first: Color, second: Color) {
-        switch segment {
-        case .title:
-            return (adaptive(0xBBD0C7, 0x36554C), adaptive(0xD4CADC, 0x514661))
-        case .daily:
-            return (adaptive(0xA6CBAF, 0x345D49), adaptive(0xC6D9BB, 0x496548))
-        case .weekly:
-            return (adaptive(0xC2B6E9, 0x514574), adaptive(0xDDC8E8, 0x634A6A))
-        case .problems:
-            return (adaptive(0xB4C7E4, 0x395575), adaptive(0xC5D8DB, 0x3E6265))
-        case .behavior:
-            return (adaptive(0xA3D1CE, 0x285F62), adaptive(0xC7DAC8, 0x48664B))
-        case .commandments:
-            return (adaptive(0xE2B8C6, 0x754459), adaptive(0xE6CFD6, 0x63445C))
-        case .ideas:
-            return (adaptive(0xE8D0A7, 0x776038), adaptive(0xE4C6B3, 0x754F43))
-        case .archive:
-            return (adaptive(0xB8CED7, 0x3A5867), adaptive(0xCDD3DB, 0x4B5268))
+    var preferredScheme: ColorScheme? {
+        switch settings.mode {
+        case .system: return nil
+        case .light: return .light
+        case .dark: return .dark
+        case .theme: return settings.theme == .soft || settings.theme == .custom ? nil : .dark
         }
     }
+    var font: Font.Design {
+        switch settings.font {
+        case .serif: .serif
+        case .rounded: .rounded
+        case .modern: .default
+        case .mono: .monospaced
+        }
+    }
+    var motion: Double { settings.motion }
+    var lights: Double { settings.lights }
 
-    private static func adaptive(_ light: UInt32, _ dark: UInt32) -> Color {
-        Color(uiColor: UIColor { traits in
-            let rgb = traits.userInterfaceStyle == .dark ? dark : light
-            return UIColor(
-                red: CGFloat((rgb >> 16) & 255) / 255,
+    func colors(dark: Bool) -> Colors {
+        let hues: [UInt32]
+        let bg: UInt32
+        let surface: UInt32
+        let accent: UInt32
+        switch settings.theme {
+        case .soft:
+            hues = [0xA5C8B3, 0x8BBE82, 0xA49BDC, 0x6484B9, 0x67B4AE, 0xD581A5, 0xDBB270, 0x8E9BA7]
+            bg = dark ? 0x101A20 : 0xF7F4EF
+            surface = dark ? 0x1C292F : 0xFFFEFA
+            accent = dark ? 0xC4D9C1 : 0x406052
+        case .dew:
+            hues = [0xB2FA18, 0x9FE32F, 0xE2E64B, 0x48C6B3, 0x75CC47, 0xEA5965, 0xF8A640, 0x8FB493]
+            bg = dark ? 0x10160C : 0xF2F6E8
+            surface = dark ? 0x1C2817 : 0xFDFFF5
+            accent = dark ? 0xB5F528 : 0x456900
+        case .cherry:
+            hues = [0xD16688, 0xD0839E, 0x9C739F, 0x766BBA, 0x9D8FAF, 0xEA527C, 0xD7A080, 0xB49DAD]
+            bg = dark ? 0x170F18 : 0xF8EFF3
+            surface = dark ? 0x281C2A : 0xFFF9FC
+            accent = dark ? 0xF0ABC2 : 0x98304E
+        case .midnight:
+            hues = [0x739BEA, 0x53BBE0, 0x998BF4, 0x657AD2, 0x54C4BE, 0xC084D4, 0xE4BB7D, 0xA0AEC5]
+            bg = dark ? 0x101729 : 0xEFF3FA
+            surface = dark ? 0x1B273B : 0xFAFCFF
+            accent = dark ? 0x9DC5FF : 0x315A9B
+        case .custom:
+            hues = Array(repeating: settings.customAccent, count: Segment.allCases.count)
+            bg = Self.mix(settings.customBase, dark ? 0x080C10 : 0xFFFFFF, dark ? 0.78 : 0.91)
+            surface = Self.mix(settings.customBase, dark ? 0x1C232B : 0xFFFFFF, dark ? 0.86 : 0.97)
+            accent = Self.mix(settings.customAccent, dark ? 0xFFFFFF : 0x101415, dark ? 0.46 : 0.65)
+        }
+        // Neutral, high-contrast ink remains independent of user-selected hues.
+        return Colors(background: bg, surface: surface, ink: dark ? 0xF6F2F0 : 0x1C282E,
+                      muted: dark ? 0xB9C2CE : 0x46525C,
+                      border: Self.mix(bg, dark ? 0xFFFFFF : 0x101415, dark ? 0.17 : 0.12),
+                      accent: accent, segments: hues)
+    }
+
+    static func mix(_ a: UInt32, _ b: UInt32, _ ratio: Double) -> UInt32 {
+        var result: UInt32 = 0
+        for shift in [16, 8, 0] {
+            let one = Double((a >> shift) & 255), two = Double((b >> shift) & 255)
+            result |= UInt32((one * (1 - ratio) + two * ratio).rounded()) << shift
+        }
+        return result
+    }
+
+    func segmentRGB(_ segment: Segment) -> UInt32 {
+        settings.segmentColors[String(segment.rawValue)] ?? colors(dark: false).segments[segment.rawValue]
+    }
+
+    private func adaptive(_ key: KeyPath<Colors, UInt32>) -> Color {
+        Self.adaptive(colors(dark: false)[keyPath: key], colors(dark: true)[keyPath: key])
+    }
+    var background: Color { adaptive(\.background) }
+    var surface: Color { adaptive(\.surface) }
+    var ink: Color { adaptive(\.ink) }
+    var muted: Color { adaptive(\.muted) }
+    var border: Color { adaptive(\.border) }
+    var accent: Color { adaptive(\.accent) }
+    var sage: Color { tint(for: .daily) }
+    var lavender: Color { tint(for: .weekly) }
+    var peach: Color { tint(for: .commandments) }
+    var destructive: Color { Self.adaptive(0x953E42, 0xD46B70) }
+    func tint(for segment: Segment) -> Color {
+        let rgb = segmentRGB(segment)
+        return Self.adaptive(Self.mix(rgb, colors(dark: false).surface, 0.65),
+                             Self.mix(rgb, colors(dark: true).surface, 0.75))
+    }
+    func ambientTones(for segment: Segment) -> (first: Color, second: Color) {
+        let rgb = segmentRGB(segment)
+        let next = Self.mix(rgb, settings.theme == .dew ? 0xD6EF39 : 0xBDBDEB, 0.36)
+        return (Self.adaptive(rgb, rgb), Self.adaptive(next, next))
+    }
+    static func rgbColor(_ rgb: UInt32) -> Color { Color(uiColor: uiColor(rgb)) }
+    static func uiColor(_ rgb: UInt32) -> UIColor {
+        UIColor(red: CGFloat((rgb >> 16) & 255) / 255,
                 green: CGFloat((rgb >> 8) & 255) / 255,
-                blue: CGFloat(rgb & 255) / 255,
-                alpha: 1
-            )
-        })
+                blue: CGFloat(rgb & 255) / 255, alpha: 1)
+    }
+    static func adaptive(_ light: UInt32, _ dark: UInt32) -> Color {
+        Color(uiColor: UIColor { traits in uiColor(traits.userInterfaceStyle == .dark ? dark : light) })
+    }
+}
+
+private struct SpacePaletteKey: EnvironmentKey {
+    static let defaultValue = SpacePalette()
+}
+extension EnvironmentValues {
+    var spacePalette: SpacePalette {
+        get { self[SpacePaletteKey.self] }
+        set { self[SpacePaletteKey.self] = newValue }
     }
 }
 
 struct SpaceButtonStyle: ButtonStyle {
+    @Environment(\.spacePalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isEnabled) private var enabled
-    var fill = SpacePalette.surface
+    var fill: Color? = nil
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .foregroundStyle(SpacePalette.ink)
-            .background(fill, in: Capsule())
+            .foregroundStyle(palette.ink)
+            .background(fill ?? palette.surface, in: Capsule())
             .opacity(enabled ? (configuration.isPressed ? 0.76 : 1) : 0.38)
-            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.94 : 1)
-            .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.78), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed && !reduceMotion && palette.motion > 0 ? 0.94 : 1)
+            .animation(reduceMotion || palette.motion == 0 ? nil : .spring(response: 0.28, dampingFraction: 0.78), value: configuration.isPressed)
     }
 }
 
 struct EmptyCard: View {
+    @Environment(\.spacePalette) private var palette
     let title: String
     var detail: String? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(SpacePalette.ink)
-            if let detail { Text(detail).font(.footnote).foregroundStyle(SpacePalette.muted) }
+            Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(palette.ink)
+            if let detail { Text(detail).font(.footnote).foregroundStyle(palette.muted) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .spaceCard(fill: SpacePalette.surface.opacity(0.64))
+        .spaceCard(fill: palette.surface.opacity(0.64))
         .spaceListRow()
         .accessibilityElement(children: .combine)
     }
 }
 
-extension View {
-    func spaceCard(fill: Color = SpacePalette.surface) -> some View {
-        padding(16)
+private struct SpaceCardModifier: ViewModifier {
+    @Environment(\.spacePalette) private var palette
+    let fill: Color?
+    func body(content: Content) -> some View {
+        content.padding(16)
             .background {
-                RoundedRectangle(cornerRadius: 20).fill(fill)
+                RoundedRectangle(cornerRadius: 22).fill(fill ?? palette.surface)
                     .shadow(color: .black.opacity(0.055), radius: 10, x: 0, y: 5)
             }
             .overlay {
-                RoundedRectangle(cornerRadius: 20).strokeBorder(SpacePalette.border.opacity(0.7), lineWidth: 0.75)
+                RoundedRectangle(cornerRadius: 22).strokeBorder(palette.border.opacity(0.7), lineWidth: 0.75)
                     .allowsHitTesting(false)
             }
     }
-
+}
+private struct SpaceSectionTitleModifier: ViewModifier {
+    @Environment(\.spacePalette) private var palette
+    func body(content: Content) -> some View {
+        content.font(.subheadline.weight(.semibold))
+            .foregroundStyle(palette.muted)
+            .textCase(nil)
+            .padding(.leading, 4)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+extension View {
+    func spaceCard(fill: Color? = nil) -> some View { modifier(SpaceCardModifier(fill: fill)) }
     func spaceListRow() -> some View {
         listRowInsets(EdgeInsets(top: 5, leading: 20, bottom: 5, trailing: 20))
             .listRowSeparator(.hidden)
             .listRowBackground(Color.clear)
     }
-
     func spaceList() -> some View {
         listStyle(.plain)
             .environment(\.defaultMinListHeaderHeight, 44)
             .scrollContentBackground(.hidden)
             .background(Color.clear)
     }
-
-    func spaceSectionTitle() -> some View {
-        font(.subheadline.weight(.semibold))
-            .foregroundStyle(SpacePalette.muted)
-            .textCase(nil)
-            .padding(.leading, 4)
-            .accessibilityAddTraits(.isHeader)
-    }
+    func spaceSectionTitle() -> some View { modifier(SpaceSectionTitleModifier()) }
 }
-
 
 // A subtle halo around headings, not around body text.
 private struct TitleGlow: ViewModifier {
+    @Environment(\.spacePalette) private var palette
     let segment: Segment
     @Environment(\.colorScheme) private var colorScheme
 
     func body(content: Content) -> some View {
         content
             .shadow(color: colorScheme == .dark ? Color.white.opacity(0.16) : .clear, radius: 3)
-            .shadow(color: colorScheme == .dark ? SpacePalette.ambientTones(for: segment).first.opacity(0.70) : .clear, radius: 13)
+            .shadow(color: colorScheme == .dark ? palette.ambientTones(for: segment).first.opacity(0.30 * palette.lights) : .clear, radius: 13)
     }
 }
 
@@ -145,6 +220,7 @@ extension View {
 // One opaque, full-viewport surface. No oversized translated rectangles,
 // clipped gradient edges, per-frame SwiftUI state updates or theme-view swaps.
 struct AmbientBackground: View {
+    @Environment(\.spacePalette) private var palette
     let segment: Segment
     var paused = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -155,9 +231,10 @@ struct AmbientBackground: View {
     var body: some View {
         AmbientLayerView(
             segment: segment,
+            palette: palette,
             dark: colorScheme == .dark,
-            animateColors: !reduceMotion && scenePhase == .active,
-            drift: !paused && !reduceMotion && !lowPowerMode && scenePhase == .active
+            animateColors: !reduceMotion && palette.motion > 0 && scenePhase == .active,
+            drift: !paused && !reduceMotion && palette.motion > 0 && palette.lights > 0 && !lowPowerMode && scenePhase == .active
         )
         .allowsHitTesting(false)
         .accessibilityHidden(true)
@@ -169,18 +246,19 @@ struct AmbientBackground: View {
 
 private struct AmbientLayerView: UIViewRepresentable {
     let segment: Segment
+    let palette: SpacePalette
     let dark: Bool
     let animateColors: Bool
     let drift: Bool
 
     func makeUIView(context: Context) -> AmbientSurface {
         let view = AmbientSurface(frame: .zero)
-        view.apply(segment: segment, dark: dark, animateColors: false, drift: drift)
+        view.apply(segment: segment, palette: palette, dark: dark, animateColors: false, drift: drift)
         return view
     }
 
     func updateUIView(_ uiView: AmbientSurface, context: Context) {
-        uiView.apply(segment: segment, dark: dark, animateColors: animateColors, drift: drift)
+        uiView.apply(segment: segment, palette: palette, dark: dark, animateColors: animateColors, drift: drift)
     }
 }
 
@@ -198,6 +276,7 @@ private final class AmbientSurface: UIView {
     ]
     private var currentTheme: Segment?
     private var currentDark: Bool?
+    private var currentPalette: SpacePalette?
     private var drifting = false
     private var lastSize: CGSize = .zero
 
@@ -255,29 +334,29 @@ private final class AmbientSurface: UIView {
         updateDrift()
     }
 
-    func apply(segment: Segment, dark: Bool, animateColors: Bool, drift: Bool) {
-        if currentTheme != segment || currentDark != dark {
+    func apply(segment: Segment, palette: SpacePalette, dark: Bool, animateColors: Bool, drift: Bool) {
+        if currentTheme != segment || currentDark != dark || currentPalette != palette {
             let traits = UITraitCollection(userInterfaceStyle: dark ? .dark : .light)
-            let tones = SpacePalette.ambientTones(for: segment)
+            let tones = palette.ambientTones(for: segment)
             let a = UIColor(tones.first).resolvedColor(with: traits)
             let b = UIColor(tones.second).resolvedColor(with: traits)
-            let background = UIColor(SpacePalette.background).resolvedColor(with: traits)
+            let background = UIColor(palette.background).resolvedColor(with: traits)
 
             // Capture the presentation colours when a transition is interrupted.
             // Rapid swipes continue from the visible colour, never an old palette.
             let animate = animateColors && currentTheme != nil
             let bottom = background
             setColors(base, [background.cgColor, bottom.cgColor], animated: animate)
-            setColors(first, [a.withAlphaComponent(dark ? 0.51 : 0.49).cgColor,
-                              a.withAlphaComponent(0.12).cgColor,
+            setColors(first, [a.withAlphaComponent((dark ? 0.35 : 0.32) * palette.lights).cgColor,
+                              a.withAlphaComponent(0.12 * palette.lights).cgColor,
                               a.withAlphaComponent(0).cgColor], animated: animate)
-            setColors(second, [b.withAlphaComponent(dark ? 0.42 : 0.39).cgColor,
-                               b.withAlphaComponent(0.09).cgColor,
+            setColors(second, [b.withAlphaComponent((dark ? 0.24 : 0.23) * palette.lights).cgColor,
+                               b.withAlphaComponent(0.09 * palette.lights).cgColor,
                                b.withAlphaComponent(0).cgColor], animated: animate)
 
             let point = dark ? UIColor.white : a
             for (index, light) in lights.enumerated() {
-                let strength = dark ? (index.isMultiple(of: 3) ? 0.38 : 0.25) : 0.12
+                let strength = (dark ? (index.isMultiple(of: 3) ? 0.38 : 0.25) : 0.12) * palette.lights
                 setColors(light, [point.withAlphaComponent(strength).cgColor,
                                   point.withAlphaComponent(strength * 0.65).cgColor,
                                   point.withAlphaComponent(strength * 0.12).cgColor,
@@ -285,6 +364,7 @@ private final class AmbientSurface: UIView {
             }
             currentTheme = segment
             currentDark = dark
+            currentPalette = palette
         }
 
         if !animateColors {
@@ -370,38 +450,39 @@ extension Segment {
 }
 
 struct SectionEmblem: View {
+    @Environment(\.spacePalette) private var palette
     let page: Segment
     let selected: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let tones = SpacePalette.ambientTones(for: page)
+        let tones = palette.ambientTones(for: page)
         ZStack {
             Circle()
-                .fill(LinearGradient(colors: [tones.first, tones.second],
+                .fill(LinearGradient(colors: [palette.tint(for: page), palette.surface],
                                      startPoint: .topLeading, endPoint: .bottomTrailing))
                 .frame(width: 104, height: 104)
                 .overlay(Circle().strokeBorder(.white.opacity(0.35), lineWidth: 1))
                 .shadow(color: tones.first.opacity(0.38), radius: 16, y: 9)
             Image(systemName: page.symbol)
                 .font(.system(size: 40, weight: .light, design: .rounded))
-                .foregroundStyle(SpacePalette.ink)
-                .scaleEffect(selected || reduceMotion ? 1 : 0.78)
+                .foregroundStyle(palette.ink)
+                .scaleEffect(selected || reduceMotion || palette.motion == 0 ? 1 : 0.78)
             ZStack {
-                Ellipse().stroke(SpacePalette.muted.opacity(0.36), lineWidth: 1)
+                Ellipse().stroke(palette.muted.opacity(0.36), lineWidth: 1)
                     .frame(width: 158, height: 121)
                 Image(systemName: "sparkle")
                     .font(.system(size: 20))
-                    .foregroundStyle(SpacePalette.ink)
-                    .background(Circle().fill(tones.second).frame(width: 24, height: 24))
+                    .foregroundStyle(palette.ink)
+                    .background(Circle().fill(palette.tint(for: page)).frame(width: 24, height: 24))
                     .offset(x: 79)
-                Circle().fill(SpacePalette.ink).frame(width: 6, height: 6)
+                Circle().fill(palette.ink).frame(width: 6, height: 6)
                     .offset(x: -79)
             }
-            .rotationEffect(.degrees(selected || reduceMotion ? -29 : -65))
+            .rotationEffect(.degrees(selected || reduceMotion || palette.motion == 0 ? -29 : -65))
         }
         .frame(width: 184, height: 146)
-        .animation(reduceMotion ? nil : .spring(response: 0.58, dampingFraction: 0.80), value: selected)
+        .animation(reduceMotion || palette.motion == 0 ? nil : .spring(response: 0.40 + 0.24 * palette.motion, dampingFraction: 0.80), value: selected)
         .accessibilityHidden(true)
     }
 }

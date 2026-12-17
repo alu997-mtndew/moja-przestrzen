@@ -15,6 +15,13 @@ struct HomeView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @Namespace private var pageDots
+    @State private var showSettings = false
+    @State private var brandVisible = false
+    @State private var savedNotice = false
+    @State private var savedNoticeTask: Task<Void, Never>?
+    private var palette: SpacePalette { SpacePalette(settings: data.store.preferences) }
+    private var shouldAnimate: Bool { !reduceMotion && palette.motion > 0 }
+    private var animationFactor: Double { 0.65 + palette.motion * 0.50 }
     @State private var expanded = false
     @State private var now = Date()
     @State private var editor: EditorDraft?
@@ -42,22 +49,34 @@ struct HomeView: View {
         }
     }
     private var pageAnimation: Animation? {
-        reduceMotion ? nil : .interactiveSpring(response: 0.38, dampingFraction: 0.94)
+        !shouldAnimate ? nil : .interactiveSpring(response: 0.38 * animationFactor, dampingFraction: 0.94)
     }
 
     // Vertical reveals settle softly while horizontal paging stays responsive.
     private var panelAnimation: Animation? {
-        reduceMotion ? nil : .spring(response: 0.46, dampingFraction: 0.94)
+        !shouldAnimate ? nil : .spring(response: 0.46 * animationFactor, dampingFraction: 0.94)
     }
 
-    private var entryAnimation: Animation? { reduceMotion ? nil : .easeInOut(duration: 0.26) }
+    private var entryAnimation: Animation? { !shouldAnimate ? nil : .easeInOut(duration: 0.26 * animationFactor) }
 
     private var panelTransition: AnyTransition {
-        reduceMotion ? .identity : .offset(y: 24).combined(with: .opacity)
+        !shouldAnimate ? .identity : .offset(y: 24).combined(with: .opacity)
     }
 
     var body: some View {
         VStack(spacing: 0) {
+            HStack {
+                Spacer()
+                Button { showSettings = true } label: {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: 17, weight: .semibold))
+                        .frame(width: 44, height: 44)
+                }
+                .buttonStyle(SpaceButtonStyle())
+                .accessibilityLabel("Ustawienia wyglądu i kopii zapasowych")
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 4)
             if expanded {
                 VStack(spacing: 0) {
                     detailsHeader
@@ -65,7 +84,7 @@ struct HomeView: View {
                 }
                 .transition(panelTransition)
             } else {
-                overview.transition(reduceMotion ? .identity : .offset(y: -18).combined(with: .opacity))
+                overview.transition(!shouldAnimate ? .identity : .offset(y: -18).combined(with: .opacity))
             }
             if !expanded {
                 positionIndicator.padding(.bottom, 12)
@@ -78,13 +97,27 @@ struct HomeView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {
-            AmbientBackground(segment: segment, paused: editor != nil || exporting || importing)
+            AmbientBackground(segment: segment, paused: editor != nil || exporting || importing || showSettings)
                 .ignoresSafeArea()
         }
-        .tint(SpacePalette.accent)
-        .onAppear { now = Date() }
+        .overlay(alignment: .top) {
+            if savedNotice {
+                Label("Zapisano", systemImage: "checkmark.circle.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(palette.ink)
+                    .padding(.horizontal, 16).padding(.vertical, 11)
+                    .background(palette.surface, in: Capsule())
+                    .shadow(color: .black.opacity(0.10), radius: 10, y: 4)
+                    .padding(.top, 6)
+                    .transition(!shouldAnimate ? .identity : .move(edge: .top).combined(with: .opacity))
+                    .allowsHitTesting(false)
+                    .accessibilityAddTraits(.updatesFrequently)
+            }
+        }
+        .tint(palette.accent)
+        .onAppear { now = Date(); data.requestBackup() }
         .onChange(of: scenePhase) { phase in
-            if phase == .active { now = Date() }
+            if phase == .active { now = Date(); data.requestBackup() }
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in now = Date() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in now = Date() }
@@ -98,7 +131,16 @@ struct HomeView: View {
             }
         }
         .sheet(item: $editor) { draft in
-            EntryEditor(draft: draft, accent: SpacePalette.tint(for: segment), save: save)
+            EntryEditor(draft: draft, accent: palette.tint(for: segment)) { draft in
+                let success = save(draft)
+                if success { notifySaved() }
+                return success
+            }
+            .environment(\.spacePalette, palette)
+            .preferredColorScheme(palette.preferredScheme)
+        }
+        .sheet(isPresented: $showSettings) {
+            SettingsView(data: data)
         }
         .confirmationDialog("Usunąć ten wpis?", isPresented: showingDelete, titleVisibility: .visible) {
             Button("Usuń", role: .destructive) {
@@ -128,6 +170,8 @@ struct HomeView: View {
         )) {
             Button("OK") { data.errorMessage = nil }
         } message: { Text(data.errorMessage ?? "") }
+        .environment(\.spacePalette, palette)
+        .preferredColorScheme(palette.preferredScheme)
     }
 
     private var showingDelete: Binding<Bool> {
@@ -148,6 +192,7 @@ struct HomeView: View {
                 // Do not start a second SwiftUI spring when the finger is released.
                 lastSegment = destination.rawValue
                 now = Date()
+                tapFeedback()
             }
         )
     }
@@ -193,24 +238,27 @@ struct HomeView: View {
         } label: {
             VStack(spacing: 22) {
                 if page == .title {
-                    Image("Mark")
+                    Image(data.store.preferences.logo == .gaming ? "Mark" : "ClassicMark")
                         .resizable().frame(width: 108, height: 108)
                         .clipShape(RoundedRectangle(cornerRadius: 25, style: .continuous))
                         .shadow(color: .black.opacity(0.16), radius: 18, y: 10)
+                        .scaleEffect(brandVisible || !shouldAnimate ? 1 : 0.86)
+                        .opacity(brandVisible || !shouldAnimate ? 1 : 0)
+                        .onAppear { withAnimation(pageAnimation) { brandVisible = true } }
                         .accessibilityHidden(true)
                 } else {
                     SectionEmblem(page: page, selected: page == segment)
                 }
                 VStack(spacing: 9) {
                     Text(page.name)
-                        .font(.system(.largeTitle, design: .serif).weight(.semibold))
-                        .foregroundStyle(SpacePalette.ink)
+                        .font(.system(.largeTitle, design: palette.font).weight(.semibold))
+                        .foregroundStyle(palette.ink)
                         .spaceTitleGlow(for: page)
                         .fixedSize(horizontal: false, vertical: true)
                     if page == .daily || page == .weekly {
                         Text((page == .daily ? Period.daily : .weekly).label(now))
                             .font(.subheadline.weight(.medium))
-                            .foregroundStyle(SpacePalette.muted)
+                            .foregroundStyle(palette.muted)
                     }
                 }
             }
@@ -226,11 +274,11 @@ struct HomeView: View {
     private var positionIndicator: some View {
         HStack(spacing: 7) {
             ForEach(Segment.allCases) { page in
-                Circle().fill(SpacePalette.muted.opacity(0.28))
+                Circle().fill(palette.muted.opacity(0.28))
                     .frame(width: 6, height: 6)
                     .overlay {
                         if segment == page {
-                            Capsule().fill(SpacePalette.accent)
+                            Capsule().fill(palette.accent)
                                 .frame(width: 16, height: 6)
                                 .matchedGeometryEffect(id: "position", in: pageDots)
                         }
@@ -238,7 +286,7 @@ struct HomeView: View {
                     .padding(.horizontal, segment == page ? 5 : 0)
             }
         }
-        .animation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.84), value: segment)
+        .animation(!shouldAnimate ? nil : .spring(response: 0.36 * animationFactor, dampingFraction: 0.84), value: segment)
         .accessibilityHidden(true)
     }
 
@@ -246,24 +294,24 @@ struct HomeView: View {
         HStack(alignment: .center, spacing: 12) {
             Image(systemName: segment.symbol)
                 .font(.headline)
-                .foregroundStyle(SpacePalette.ink)
+                .foregroundStyle(palette.ink)
                 .frame(width: 38, height: 38)
-                .background(SpacePalette.tint(for: segment), in: Circle())
+                .background(palette.tint(for: segment), in: Circle())
                 .id(segment)
-                .transition(reduceMotion ? .identity : .scale(scale: 0.82).combined(with: .opacity))
+                .transition(!shouldAnimate ? .identity : .scale(scale: 0.82).combined(with: .opacity))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 5) {
                 Text(segment.name)
-                    .font(.system(.title2, design: .serif).weight(.semibold))
-                    .foregroundStyle(SpacePalette.ink)
+                    .font(.system(.title2, design: palette.font).weight(.semibold))
+                    .foregroundStyle(palette.ink)
                     .spaceTitleGlow(for: segment)
                     .accessibilityAddTraits(.isHeader)
                 if let period {
-                    Text(period.label(now)).font(.footnote).foregroundStyle(SpacePalette.muted)
+                    Text(period.label(now)).font(.footnote).foregroundStyle(palette.muted)
                 }
             }
             .id(segment)
-            .transition(reduceMotion ? .identity : .opacity)
+            .transition(!shouldAnimate ? .identity : .opacity)
             Spacer(minLength: 0)
             if segment != .archive {
                 Button {
@@ -275,7 +323,7 @@ struct HomeView: View {
                         .font(.body.weight(.semibold))
                         .frame(minWidth: 44, minHeight: 44)
                 }
-                .buttonStyle(SpaceButtonStyle(fill: SpacePalette.tint(for: segment)))
+                .buttonStyle(SpaceButtonStyle(fill: palette.tint(for: segment)))
                 .accessibilityLabel("Dodaj wpis")
                 .disabled(!data.isAvailable)
             }
@@ -306,7 +354,7 @@ struct HomeView: View {
             }
             .spaceList()
             .id(period)
-            .transition(reduceMotion ? .identity : .opacity)
+            .transition(!shouldAnimate ? .identity : .opacity)
         } else if let noteKind {
             let notes = data.store.notes(of: noteKind)
             List {
@@ -324,10 +372,10 @@ struct HomeView: View {
             }
             .spaceList()
             .id(noteKind)
-            .transition(reduceMotion ? .identity : .opacity)
+            .transition(!shouldAnimate ? .identity : .opacity)
         } else {
             ArchiveView(store: data.store, now: now, export: exportBackup, restore: { importing = true })
-                .transition(reduceMotion ? .identity : .opacity)
+                .transition(!shouldAnimate ? .identity : .opacity)
         }
     }
 
@@ -338,26 +386,26 @@ struct HomeView: View {
         Button(action: edit) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 if let number {
-                    Text("\(number).").font(.subheadline.weight(.semibold)).foregroundStyle(SpacePalette.muted)
+                    Text("\(number).").font(.subheadline.weight(.semibold)).foregroundStyle(palette.muted)
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     Text(text)
                         .font(.body)
-                        .foregroundStyle(SpacePalette.ink)
+                        .foregroundStyle(palette.ink)
                         .multilineTextAlignment(.leading)
                         .id(text)
-                        .transition(reduceMotion ? .identity : .opacity)
+                        .transition(!shouldAnimate ? .identity : .opacity)
                     if let priority {
                         Text(priority.rawValue)
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(SpacePalette.ink)
+                            .foregroundStyle(palette.ink)
                             .padding(.horizontal, 9)
                             .padding(.vertical, 4)
                             .background(priorityTint(priority), in: Capsule())
                             .accessibilityLabel("Priorytet: \(priority.rawValue)")
                     }
                     if let subtitle {
-                        Text(subtitle).font(.caption).foregroundStyle(SpacePalette.muted)
+                        Text(subtitle).font(.caption).foregroundStyle(palette.muted)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -368,18 +416,19 @@ struct HomeView: View {
         .buttonStyle(.plain)
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button { pendingDelete = delete } label: { Label("Usuń", systemImage: "trash") }
-                .tint(SpacePalette.destructive)
+                .tint(palette.destructive)
         }
         .accessibilityAction(named: Text("Usuń")) { pendingDelete = delete }
         .contextMenu { Button("Usuń", role: .destructive) { pendingDelete = delete } }
         .spaceListRow()
+        .transition(!shouldAnimate ? .identity : .scale(scale: 0.97).combined(with: .opacity))
     }
 
     private func priorityTint(_ priority: Priority) -> Color {
         switch priority {
-        case .low: SpacePalette.sage
-        case .medium: SpacePalette.lavender
-        case .high: SpacePalette.peach
+        case .low: palette.sage
+        case .medium: palette.lavender
+        case .high: palette.peach
         }
     }
 
@@ -393,7 +442,7 @@ struct HomeView: View {
                     .padding(.horizontal, 14)
                     .frame(minHeight: 44)
             }
-            .buttonStyle(SpaceButtonStyle(fill: SpacePalette.tint(for: segment)))
+            .buttonStyle(SpaceButtonStyle(fill: palette.tint(for: segment)))
             Spacer(minLength: 0)
             navButton("chevron.right", "Następny segment") { move(1) }
                 .disabled(segment == .archive)
@@ -436,6 +485,7 @@ struct HomeView: View {
     }
 
     private func go(to destination: Segment) {
+        if destination != segment { tapFeedback() }
         now = Date()
         withAnimation(pageAnimation) {
             lastSegment = destination.rawValue
@@ -444,8 +494,24 @@ struct HomeView: View {
     }
 
     private func setExpanded(_ value: Bool) {
+        if value != expanded { tapFeedback() }
         now = Date()
         withAnimation(panelAnimation) { expanded = value }
+    }
+
+    private func tapFeedback() {
+        if palette.settings.haptics { UISelectionFeedbackGenerator().selectionChanged() }
+    }
+
+    private func notifySaved() {
+        if palette.settings.haptics { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+        savedNoticeTask?.cancel()
+        withAnimation(entryAnimation) { savedNotice = true }
+        savedNoticeTask = Task { @MainActor in
+            do { try await Task.sleep(for: .seconds(1.3)) }
+            catch { return }
+            withAnimation(entryAnimation) { savedNotice = false }
+        }
     }
 
     private func save(_ draft: EditorDraft) -> Bool {

@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct ArchiveView: View {
+    @Environment(\.spacePalette) private var palette
     let store: Store
     let now: Date
     let export: () -> Void
@@ -55,7 +56,7 @@ struct ArchiveView: View {
                                 if tasks.isEmpty { EmptyCard(title: "Brak wpisów") }
                                 ForEach(tasks.map { $0.1 }) { entry in
                                     Text(entry.text)
-                                        .foregroundStyle(SpacePalette.ink)
+                                        .foregroundStyle(palette.ink)
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                         .spaceCard()
                                         .spaceListRow()
@@ -68,13 +69,13 @@ struct ArchiveView: View {
                 }
             }
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(SpacePalette.background, for: .navigationBar)
+            .toolbarBackground(palette.background, for: .navigationBar)
         }
     }
 
     private func archiveLink(_ title: String, to page: Page) -> some View {
         NavigationLink(value: page) {
-            Text(title).foregroundStyle(SpacePalette.ink)
+            Text(title).foregroundStyle(palette.ink)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 14)
                 .padding(.leading, 16)
@@ -83,8 +84,8 @@ struct ArchiveView: View {
         .listRowSeparator(.hidden)
         .listRowBackground(
             RoundedRectangle(cornerRadius: 20)
-                .fill(SpacePalette.surface)
-                .overlay { RoundedRectangle(cornerRadius: 20).strokeBorder(SpacePalette.border) }
+                .fill(palette.surface)
+                .overlay { RoundedRectangle(cornerRadius: 20).strokeBorder(palette.border) }
                 .padding(.horizontal, 20)
         )
     }
@@ -95,7 +96,7 @@ struct ArchiveView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(16)
         }
-        .buttonStyle(SpaceButtonStyle(fill: SpacePalette.sage))
+        .buttonStyle(SpaceButtonStyle(fill: palette.sage))
         .spaceListRow()
     }
 

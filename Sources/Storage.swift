@@ -17,6 +17,69 @@ enum Segment: Int, CaseIterable, Identifiable {
     }
 }
 
+enum VisualTheme: String, Codable, CaseIterable, Identifiable {
+    case soft, dew, cherry, midnight, custom
+    var id: Self { self }
+    var name: String {
+        switch self {
+        case .soft: "Soft Space"
+        case .dew: "MTN DEW"
+        case .cherry: "Goth Cherry"
+        case .midnight: "Midnight"
+        case .custom: "Własny"
+        }
+    }
+}
+
+enum VisualMode: String, Codable, CaseIterable, Identifiable {
+    case theme, system, light, dark
+    var id: Self { self }
+    var name: String {
+        switch self {
+        case .theme: "Według motywu"
+        case .system: "Systemowy"
+        case .light: "Jasny"
+        case .dark: "Ciemny"
+        }
+    }
+}
+enum VisualFont: String, Codable, CaseIterable, Identifiable {
+    case serif, rounded, modern, mono
+    var id: Self { self }
+    var name: String {
+        switch self {
+        case .serif: "Klasyczna"
+        case .rounded: "Zaokrąglona"
+        case .modern: "Nowoczesna"
+        case .mono: "Techniczna"
+        }
+    }
+}
+enum LogoStyle: String, Codable, CaseIterable, Identifiable {
+    case gaming, classic
+    var id: Self { self }
+    var name: String { self == .gaming ? "Gaming" : "Klasyczne" }
+}
+struct AppearanceSettings: Codable, Equatable {
+    var theme: VisualTheme = .soft
+    var mode: VisualMode = .theme
+    var font: VisualFont = .serif
+    var logo: LogoStyle = .gaming
+    var motion: Double = 0.75
+    var lights: Double = 0.65
+    var haptics = true
+    var customBase: UInt32 = 0x28424F
+    var customAccent: UInt32 = 0xA6E5B8
+    var segmentColors: [String: UInt32] = [:]
+    var valid: Bool {
+        (0...1).contains(motion) && (0...1).contains(lights)
+        && customBase <= 0xFFFFFF && customAccent <= 0xFFFFFF
+        && segmentColors.allSatisfy { key, value in
+            Int(key).flatMap(Segment.init(rawValue:)) != nil && value <= 0xFFFFFF
+        }
+    }
+}
+
 enum Period: String, Codable, CaseIterable, Identifiable {
     case daily, weekly
     var id: Self { self }
@@ -133,6 +196,9 @@ struct Store: Codable {
     var version = 1
     var duties: [Duty] = []
     var notes: [Note] = []
+    // Optional for compatibility with existing backup files.
+    var appearance: AppearanceSettings?
+    var preferences: AppearanceSettings { appearance ?? AppearanceSettings() }
 
     func tasks(_ period: Period, _ kind: TaskKind, at date: Date) -> [(Duty, TaskRevision)] {
         let start = period.start(date)
@@ -184,6 +250,7 @@ struct Store: Codable {
         guard let store = try? decoder.decode(Store.self, from: data),
               Set(store.duties.map(\.id)).count == store.duties.count,
               Set(store.notes.map(\.id)).count == store.notes.count,
+              (store.appearance?.valid ?? true),
               store.duties.allSatisfy({ $0.hasValidHistory }),
               store.notes.allSatisfy({ !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                   && $0.updatedAt >= $0.createdAt
@@ -212,4 +279,28 @@ extension Duty {
         }
         return true
     }
+}
+
+// A sortable timestamp and UUID allow recovery without a mutable "latest" file.
+enum SnapshotName {
+    private static func formatter() -> DateFormatter {
+        let f = DateFormatter()
+        f.calendar = Calendar(identifier: .gregorian)
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(secondsFromGMT: 0)
+        f.dateFormat = "yyyyMMdd'T'HHmmssSSS'Z'"
+        return f
+    }
+    static func make(at date: Date = Date(), id: UUID = UUID()) -> String {
+        "NWWH-\(formatter().string(from: date))-\(id.uuidString).json"
+    }
+    static func date(_ name: String) -> Date? {
+        guard name.hasPrefix("NWWH-"), name.hasSuffix(".json") else { return nil }
+        let core = String(name.dropFirst(5).dropLast(5))
+        guard core.count == 56 else { return nil }
+        let stamp = String(core.prefix(19))
+        guard core.dropFirst(19).first == "-", UUID(uuidString: String(core.suffix(36))) != nil else { return nil }
+        return formatter().date(from: stamp)
+    }
+    static func isValid(_ name: String) -> Bool { date(name) != nil }
 }

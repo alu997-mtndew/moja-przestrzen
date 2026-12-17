@@ -37,6 +37,7 @@ struct EditorDraft: Identifiable {
 }
 
 struct EntryEditor: View {
+    @Environment(\.spacePalette) private var palette
     @State var draft: EditorDraft
     let accent: Color
     let save: (EditorDraft) -> Bool
@@ -54,7 +55,7 @@ struct EntryEditor: View {
                     TextField("Treść", text: $draft.text, axis: .vertical)
                         .lineLimit(4...12)
                         .focused($focus, equals: .body)
-                        .spaceCard(fill: SpacePalette.surface)
+                        .spaceCard(fill: palette.surface)
                         .spaceListRow()
                     switch draft.subject {
                     case .duty(let period, _):
@@ -75,7 +76,7 @@ struct EntryEditor: View {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(reflection.text)
                                 Text(Period.dateLabel(reflection.createdAt, format: "d MMM yyyy, HH:mm"))
-                                    .font(.caption).foregroundStyle(SpacePalette.muted)
+                                    .font(.caption).foregroundStyle(palette.muted)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .spaceCard()
@@ -92,10 +93,10 @@ struct EntryEditor: View {
             }
             .formStyle(.grouped)
             .scrollContentBackground(.hidden)
-            .background(SpacePalette.background)
-            .foregroundStyle(SpacePalette.ink)
+            .background(palette.background)
+            .foregroundStyle(palette.ink)
             .navigationTitle(draft.title)
-            .toolbarBackground(SpacePalette.background, for: .navigationBar)
+            .toolbarBackground(palette.background, for: .navigationBar)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -116,6 +117,6 @@ struct EntryEditor: View {
             }
             .task { if draft.entryID == nil { focus = .body } }
         }
-        .tint(SpacePalette.accent)
+        .tint(palette.accent)
     }
 }
