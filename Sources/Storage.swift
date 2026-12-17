@@ -5,7 +5,7 @@ enum Segment: Int, CaseIterable, Identifiable {
     var id: Int { rawValue }
     var name: String {
         switch self {
-        case .title: "Moja przestrzeń"
+        case .title: "Nie wal w chuja"
         case .daily: "Codzienne"
         case .weekly: "Tygodniowe"
         case .problems: "Do przespania"
