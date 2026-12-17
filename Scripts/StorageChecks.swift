@@ -52,3 +52,24 @@ do {
 } catch StorageError.unsupportedVersion {
     print("OK: granice dni i tygodni, historia, sortowanie i kopia JSON")
 }
+
+check(restored.appearance == nil && restored.preferences.theme == .soft, "Starsze dane otrzymują domyślny wygląd")
+var themed = restored
+var settings = AppearanceSettings()
+settings.theme = .dew
+settings.segmentColors[String(Segment.commandments.rawValue)] = 0xD01232
+settings.motion = 0.25
+settings.haptics = false
+settings.logo = .classic
+themed.appearance = settings
+let themedBytes = try themed.encoded()
+let recovered = try Store.decode(themedBytes)
+check(recovered.preferences == settings && recovered.notes.count == restored.notes.count, "Kopia i odtworzenie zawierają pełny wygląd i wpisy")
+themed.appearance?.motion = 1.5
+check((try? Store.decode(themed.encoded())) == nil, "Odrzucenie nieprawidłowych ustawień")
+let firstName = SnapshotName.make(at: monday)
+let secondName = SnapshotName.make(at: tuesday)
+check(SnapshotName.isValid(firstName) && SnapshotName.date(firstName) == monday, "Poprawna nazwa kopii")
+check(secondName > firstName && firstName != SnapshotName.make(at: monday), "Kopie sortują się po dacie i nie nadpisują się")
+check(!SnapshotName.isValid("../store.json"), "Odrzucenie nieprawidłowej ścieżki")
+print("OK: motywy, starsze dane, pełna kopia i unikalne nazwy")

@@ -14,9 +14,15 @@ struct HomeView: View {
     @AppStorage("lastSegment") private var lastSegment = Segment.title.rawValue
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
+    @Namespace private var pageDots
+    @State private var showSettings = false
+    @State private var brandVisible = false
+    @State private var savedNotice = false
+    @State private var savedNoticeTask: Task<Void, Never>?
+    private var palette: SpacePalette { SpacePalette(settings: data.store.preferences) }
+    private var shouldAnimate: Bool { !reduceMotion && palette.motion > 0 }
+    private var animationFactor: Double { 0.65 + palette.motion * 0.50 }
     @State private var expanded = false
-    @GestureState(resetTransaction: Transaction(animation: .interactiveSpring(response: 0.38, dampingFraction: 0.94)))
-    private var dragX: CGFloat = 0
     @State private var now = Date()
     @State private var editor: EditorDraft?
     @State private var pendingDelete: Deletion?
@@ -43,22 +49,34 @@ struct HomeView: View {
         }
     }
     private var pageAnimation: Animation? {
-        reduceMotion ? nil : .interactiveSpring(response: 0.38, dampingFraction: 0.94)
+        !shouldAnimate ? nil : .interactiveSpring(response: 0.38 * animationFactor, dampingFraction: 0.94)
     }
 
     // Vertical reveals settle softly while horizontal paging stays responsive.
     private var panelAnimation: Animation? {
-        reduceMotion ? nil : .spring(response: 0.46, dampingFraction: 0.94)
+        !shouldAnimate ? nil : .spring(response: 0.46 * animationFactor, dampingFraction: 0.94)
     }
 
-    private var entryAnimation: Animation? { reduceMotion ? nil : .easeInOut(duration: 0.26) }
+    private var entryAnimation: Animation? { !shouldAnimate ? nil : .easeInOut(duration: 0.26 * animationFactor) }
 
     private var panelTransition: AnyTransition {
-        reduceMotion ? .identity : .offset(y: 24).combined(with: .opacity)
+        !shouldAnimate ? .identity : .offset(y: 24 * palette.motion).combined(with: .opacity)
     }
 
     var body: some View {
         VStack(spacing: 0) {
+            HStack {
+                Spacer()
+                Button { showSettings = true } label: {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: 17, weight: .semibold))
+                        .frame(width: 44, height: 44)
+                }
+                .buttonStyle(SpaceButtonStyle())
+                .accessibilityLabel("Ustawienia wyglądu i kopii zapasowych")
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 4)
             if expanded {
                 VStack(spacing: 0) {
                     detailsHeader
@@ -66,15 +84,40 @@ struct HomeView: View {
                 }
                 .transition(panelTransition)
             } else {
-                overview.transition(reduceMotion ? .identity : .offset(y: -18).combined(with: .opacity))
+                overview.transition(!shouldAnimate ? .identity : .offset(y: -18 * palette.motion).combined(with: .opacity))
             }
-            if segment != .title { navigation }
+            if !expanded {
+                positionIndicator.padding(.bottom, 12)
+            }
+            // Keep the viewport height stable even while the title page is visible.
+            navigation
+                .opacity(segment == .title ? 0 : 1)
+                .allowsHitTesting(segment != .title)
+                .accessibilityHidden(segment == .title)
         }
-        .background { AmbientBackground(segment: segment, paused: editor != nil || exporting || importing) }
-        .tint(SpacePalette.accent)
-        .onAppear { now = Date() }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background {
+            AmbientBackground(segment: segment, paused: editor != nil || exporting || importing || showSettings)
+                .ignoresSafeArea()
+        }
+        .overlay(alignment: .top) {
+            if savedNotice {
+                Label("Zapisano", systemImage: "checkmark.circle.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(palette.ink)
+                    .padding(.horizontal, 16).padding(.vertical, 11)
+                    .background(palette.surface, in: Capsule())
+                    .shadow(color: .black.opacity(0.10), radius: 10, y: 4)
+                    .padding(.top, 6)
+                    .transition(!shouldAnimate ? .identity : .move(edge: .top).combined(with: .opacity))
+                    .allowsHitTesting(false)
+                    .accessibilityAddTraits(.updatesFrequently)
+            }
+        }
+        .tint(palette.accent)
+        .onAppear { now = Date(); data.requestBackup() }
         .onChange(of: scenePhase) { phase in
-            if phase == .active { now = Date() }
+            if phase == .active { now = Date(); data.requestBackup() }
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in now = Date() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in now = Date() }
@@ -88,7 +131,16 @@ struct HomeView: View {
             }
         }
         .sheet(item: $editor) { draft in
-            EntryEditor(draft: draft, accent: SpacePalette.tint(for: segment), save: save)
+            EntryEditor(draft: draft, accent: palette.tint(for: segment)) { draft in
+                let success = save(draft)
+                if success { notifySaved() }
+                return success
+            }
+            .environment(\.spacePalette, palette)
+            .preferredColorScheme(palette.preferredScheme)
+        }
+        .sheet(isPresented: $showSettings) {
+            SettingsView(data: data)
         }
         .confirmationDialog("Usunąć ten wpis?", isPresented: showingDelete, titleVisibility: .visible) {
             Button("Usuń", role: .destructive) {
@@ -112,12 +164,14 @@ struct HomeView: View {
             if case .failure(let error) = result { data.errorMessage = error.localizedDescription }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json], onCompletion: readBackup)
-        .alert("Moja przestrzeń", isPresented: Binding(
+        .alert(Segment.title.name, isPresented: Binding(
             get: { data.errorMessage != nil },
             set: { if !$0 { data.errorMessage = nil } }
         )) {
             Button("OK") { data.errorMessage = nil }
         } message: { Text(data.errorMessage ?? "") }
+        .environment(\.spacePalette, palette)
+        .preferredColorScheme(palette.preferredScheme)
     }
 
     private var showingDelete: Binding<Bool> {
@@ -128,75 +182,136 @@ struct HomeView: View {
         Binding(get: { pendingImport != nil }, set: { if !$0 { pendingImport = nil } })
     }
 
+    private var pageSelection: Binding<Int> {
+        Binding(
+            get: { segment.rawValue },
+            set: { index in
+                guard let destination = Segment(rawValue: index),
+                      destination != segment else { return }
+                // Native paging already drives the transition and deceleration.
+                // Do not start a second SwiftUI spring when the finger is released.
+                lastSegment = destination.rawValue
+                now = Date()
+                tapFeedback()
+            }
+        )
+    }
+
     private var overview: some View {
         GeometryReader { geometry in
-            let width = geometry.size.width
-            ZStack {
+            TabView(selection: pageSelection) {
                 ForEach(Segment.allCases) { page in
-                    let distance = CGFloat(page.rawValue - segment.rawValue)
-                    let offset = reduceMotion ? 0 : distance * width + dragX
-                    let visibility = max(0, 1 - abs((offset / max(1, width))) * 0.48)
                     heading(page)
-                        .frame(width: width, height: geometry.size.height)
-                        .offset(x: offset)
-                        .scaleEffect(reduceMotion ? 1 : 0.990 + 0.010 * visibility)
-                        .opacity(reduceMotion ? (distance == 0 ? 1 : 0) : visibility)
-                        .accessibilityHidden(distance != 0)
-                        .allowsHitTesting(distance == 0)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .contentShape(Rectangle())
+                        .tag(page.rawValue)
                 }
             }
-            .frame(width: width, height: geometry.size.height)
-            .contentShape(Rectangle())
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            .indexViewStyle(.page(backgroundDisplayMode: .never))
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 16)
+                    .onEnded { value in
+                        let x = value.translation.width
+                        let y = value.translation.height
+                        guard abs(y) > abs(x) * 1.2 else { return }
+                        if segment == .title {
+                            let start = value.startLocation
+                            if abs(start.x - geometry.size.width / 2) < geometry.size.width * 0.30,
+                               abs(start.y - geometry.size.height / 2) < geometry.size.height * 0.24,
+                               y > 48 {
+                                go(to: .daily)
+                            }
+                        } else if y < -45 {
+                            setExpanded(true)
+                        }
+                    }
+            )
             .clipped()
-            .gesture(pageGesture(size: geometry.size, expanded: false))
         }
     }
 
-    @ViewBuilder private func heading(_ page: Segment) -> some View {
-        if page == .title {
-            Button { go(to: .daily) } label: {
-                Text(page.name)
-                    .font(.system(.largeTitle, design: .serif).weight(.semibold))
-                    .foregroundStyle(SpacePalette.ink)
-                    .multilineTextAlignment(.center)
-                    .padding(24)
-            }
-            .buttonStyle(.plain)
-            .accessibilityHint("Otwiera segment Codzienne")
-        } else {
-            VStack(spacing: 12) {
-                Text(page.name)
-                    .font(.system(.largeTitle, design: .serif).weight(.semibold))
-                    .accessibilityAddTraits(.isHeader)
-                    .foregroundStyle(SpacePalette.ink)
-                if page == .daily || page == .weekly {
-                    Text((page == .daily ? Period.daily : .weekly).label(now))
-                        .font(.subheadline)
-                        .foregroundStyle(SpacePalette.muted)
+    private func heading(_ page: Segment) -> some View {
+        Button {
+            if page == .title { go(to: .daily) }
+            else if page == segment { setExpanded(true) }
+        } label: {
+            VStack(spacing: 22) {
+                if page == .title {
+                    Image(data.store.preferences.logo == .gaming ? "Mark" : "ClassicMark")
+                        .resizable().frame(width: 108, height: 108)
+                        .clipShape(RoundedRectangle(cornerRadius: 25, style: .continuous))
+                        .shadow(color: .black.opacity(0.16), radius: 18, y: 10)
+                        .scaleEffect(brandVisible || !shouldAnimate ? 1 : 0.86)
+                        .opacity(brandVisible || !shouldAnimate ? 1 : 0)
+                        .onAppear { withAnimation(pageAnimation) { brandVisible = true } }
+                        .accessibilityHidden(true)
+                } else {
+                    SectionEmblem(page: page, selected: page == segment)
+                }
+                VStack(spacing: 9) {
+                    Text(page.name)
+                        .font(.system(.largeTitle, design: palette.font).weight(.semibold))
+                        .foregroundStyle(palette.ink)
+                        .spaceTitleGlow(for: page)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if page == .daily || page == .weekly {
+                        Text((page == .daily ? Period.daily : .weekly).label(now))
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(palette.muted)
+                    }
                 }
             }
             .multilineTextAlignment(.center)
-            .padding(.horizontal, 24)
-            .padding(.vertical, 38)
-            .frame(maxWidth: 360)
-            .background(SpacePalette.tint(for: page), in: RoundedRectangle(cornerRadius: 32))
-            .padding(.horizontal, 24)
+            .padding(.horizontal, 22)
+            .padding(.vertical, 32)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityHint(page == .title ? "Otwiera segment Codzienne" : "Otwiera wpisy")
+    }
+
+    private var positionIndicator: some View {
+        HStack(spacing: 7) {
+            ForEach(Segment.allCases) { page in
+                Circle().fill(palette.muted.opacity(0.28))
+                    .frame(width: 6, height: 6)
+                    .overlay {
+                        if segment == page {
+                            Capsule().fill(palette.accent)
+                                .frame(width: 16, height: 6)
+                                .matchedGeometryEffect(id: "position", in: pageDots)
+                        }
+                    }
+                    .padding(.horizontal, segment == page ? 5 : 0)
+            }
+        }
+        .animation(!shouldAnimate ? nil : .spring(response: 0.36 * animationFactor, dampingFraction: 0.84), value: segment)
+        .accessibilityHidden(true)
     }
 
     private var detailsHeader: some View {
         HStack(alignment: .center, spacing: 12) {
+            Image(systemName: segment.symbol)
+                .font(.headline)
+                .foregroundStyle(palette.ink)
+                .frame(width: 38, height: 38)
+                .background(palette.tint(for: segment), in: Circle())
+                .id(segment)
+                .transition(!shouldAnimate ? .identity : .scale(scale: 0.82).combined(with: .opacity))
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 5) {
                 Text(segment.name)
-                    .font(.system(.title2, design: .serif).weight(.semibold))
-                    .foregroundStyle(SpacePalette.ink)
+                    .font(.system(.title2, design: palette.font).weight(.semibold))
+                    .foregroundStyle(palette.ink)
+                    .spaceTitleGlow(for: segment)
                     .accessibilityAddTraits(.isHeader)
                 if let period {
-                    Text(period.label(now)).font(.footnote).foregroundStyle(SpacePalette.muted)
+                    Text(period.label(now)).font(.footnote).foregroundStyle(palette.muted)
                 }
             }
             .id(segment)
-            .transition(reduceMotion ? .identity : .opacity)
+            .transition(!shouldAnimate ? .identity : .opacity)
             Spacer(minLength: 0)
             if segment != .archive {
                 Button {
@@ -208,7 +323,7 @@ struct HomeView: View {
                         .font(.body.weight(.semibold))
                         .frame(minWidth: 44, minHeight: 44)
                 }
-                .buttonStyle(SpaceButtonStyle(fill: SpacePalette.tint(for: segment)))
+                .buttonStyle(SpaceButtonStyle(fill: palette.tint(for: segment)))
                 .accessibilityLabel("Dodaj wpis")
                 .disabled(!data.isAvailable)
             }
@@ -239,7 +354,7 @@ struct HomeView: View {
             }
             .spaceList()
             .id(period)
-            .transition(reduceMotion ? .identity : .opacity)
+            .transition(!shouldAnimate ? .identity : .opacity)
         } else if let noteKind {
             let notes = data.store.notes(of: noteKind)
             List {
@@ -257,10 +372,10 @@ struct HomeView: View {
             }
             .spaceList()
             .id(noteKind)
-            .transition(reduceMotion ? .identity : .opacity)
+            .transition(!shouldAnimate ? .identity : .opacity)
         } else {
             ArchiveView(store: data.store, now: now, export: exportBackup, restore: { importing = true })
-                .transition(reduceMotion ? .identity : .opacity)
+                .transition(!shouldAnimate ? .identity : .opacity)
         }
     }
 
@@ -271,26 +386,26 @@ struct HomeView: View {
         Button(action: edit) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 if let number {
-                    Text("\(number).").font(.subheadline.weight(.semibold)).foregroundStyle(SpacePalette.muted)
+                    Text("\(number).").font(.subheadline.weight(.semibold)).foregroundStyle(palette.muted)
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     Text(text)
                         .font(.body)
-                        .foregroundStyle(SpacePalette.ink)
+                        .foregroundStyle(palette.ink)
                         .multilineTextAlignment(.leading)
                         .id(text)
-                        .transition(reduceMotion ? .identity : .opacity)
+                        .transition(!shouldAnimate ? .identity : .opacity)
                     if let priority {
                         Text(priority.rawValue)
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(SpacePalette.ink)
+                            .foregroundStyle(palette.ink)
                             .padding(.horizontal, 9)
                             .padding(.vertical, 4)
                             .background(priorityTint(priority), in: Capsule())
                             .accessibilityLabel("Priorytet: \(priority.rawValue)")
                     }
                     if let subtitle {
-                        Text(subtitle).font(.caption).foregroundStyle(SpacePalette.muted)
+                        Text(subtitle).font(.caption).foregroundStyle(palette.muted)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -301,18 +416,19 @@ struct HomeView: View {
         .buttonStyle(.plain)
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button { pendingDelete = delete } label: { Label("Usuń", systemImage: "trash") }
-                .tint(SpacePalette.destructive)
+                .tint(palette.destructive)
         }
         .accessibilityAction(named: Text("Usuń")) { pendingDelete = delete }
         .contextMenu { Button("Usuń", role: .destructive) { pendingDelete = delete } }
         .spaceListRow()
+        .transition(!shouldAnimate ? .identity : .scale(scale: 0.97).combined(with: .opacity))
     }
 
     private func priorityTint(_ priority: Priority) -> Color {
         switch priority {
-        case .low: SpacePalette.sage
-        case .medium: SpacePalette.lavender
-        case .high: SpacePalette.peach
+        case .low: palette.sage
+        case .medium: palette.lavender
+        case .high: palette.peach
         }
     }
 
@@ -326,7 +442,7 @@ struct HomeView: View {
                     .padding(.horizontal, 14)
                     .frame(minHeight: 44)
             }
-            .buttonStyle(SpaceButtonStyle(fill: SpacePalette.tint(for: segment)))
+            .buttonStyle(SpaceButtonStyle(fill: palette.tint(for: segment)))
             Spacer(minLength: 0)
             navButton("chevron.right", "Następny segment") { move(1) }
                 .disabled(segment == .archive)
@@ -343,28 +459,15 @@ struct HomeView: View {
             .accessibilityLabel(name)
     }
 
+    // Only the header and bottom controls use this gesture. The native
+    // pager owns horizontal movement on overview pages; List owns row gestures.
     private func pageGesture(size: CGSize, expanded isExpanded: Bool) -> some Gesture {
         DragGesture(minimumDistance: 12)
-            .updating($dragX) { value, offset, transaction in
-                let x = value.translation.width
-                let y = value.translation.height
-                guard size.width > 0, !isExpanded, segment != .title, !reduceMotion,
-                      abs(x) > abs(y) else { return }
-                transaction.animation = nil
-                let atEnd = segment == .archive && x < 0
-                offset = min(size.width, max(-size.width, x)) * (atEnd ? 0.18 : 1)
-            }
             .onEnded { value in
                 let x = value.translation.width
                 let y = value.translation.height
-                if segment == .title {
-                    let start = value.startLocation
-                    if abs(start.x - size.width / 2) < size.width * 0.30,
-                       abs(start.y - size.height / 2) < size.height * 0.24,
-                       y > max(48, abs(x)) {
-                        go(to: .daily)
-                    }
-                } else if abs(x) > abs(y) * 1.2 {
+                guard segment != .title else { return }
+                if abs(x) > abs(y) * 1.2 {
                     let projected = value.predictedEndTranslation.width
                     if abs(x) > 48 || (abs(x) > 26 && abs(projected) > 105) {
                         move(x < 0 ? 1 : -1)
@@ -382,6 +485,7 @@ struct HomeView: View {
     }
 
     private func go(to destination: Segment) {
+        if destination != segment { tapFeedback() }
         now = Date()
         withAnimation(pageAnimation) {
             lastSegment = destination.rawValue
@@ -390,8 +494,24 @@ struct HomeView: View {
     }
 
     private func setExpanded(_ value: Bool) {
+        if value != expanded { tapFeedback() }
         now = Date()
         withAnimation(panelAnimation) { expanded = value }
+    }
+
+    private func tapFeedback() {
+        if palette.settings.haptics { UISelectionFeedbackGenerator().selectionChanged() }
+    }
+
+    private func notifySaved() {
+        if palette.settings.haptics { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+        savedNoticeTask?.cancel()
+        withAnimation(entryAnimation) { savedNotice = true }
+        savedNoticeTask = Task { @MainActor in
+            do { try await Task.sleep(for: .seconds(1.3)) }
+            catch { return }
+            withAnimation(entryAnimation) { savedNotice = false }
+        }
     }
 
     private func save(_ draft: EditorDraft) -> Bool {

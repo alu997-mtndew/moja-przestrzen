@@ -40,3 +40,12 @@ Historia stałych obowiązków jest odtwarzana po okresach w strefie Europe/Wars
 ## Sprawdzenie na iPhonie 13
 
 Sprawdź gest w dół z tytułu, przewijanie długiej listy i przesunięcie w lewo na wierszu w „Do przespania”. Poza listą przesuwanie po nagłówku lub dolnym pasku zmienia segment. Następnie dodaj testowy wpis w trybie samolotowym, zamknij i ponownie uruchom aplikację. Wyeksportuj wpis do Plików i sprawdź jego odtworzenie. Przy wydaniu `v0.1.1` zainstaluj IPA nad `v0.1.0` i sprawdź, czy wpis jest nadal dostępny.
+
+
+## NWWH 0.4.0 — wygląd i kopie zewnętrzne
+
+Ustawienia (ikona suwaków) umożliwiają wybór motywu Soft Space, MTN DEW, Goth Cherry, Midnight lub własnego, kolor każdego segmentu, tryb jasny/ciemny, typografię nagłówków, logo w aplikacji, intensywność ruchu i świateł oraz wibracje. Dane i ustawienia są w tym samym lokalnym pliku JSON. Kopie ze starszych wersji bez pola `appearance` pozostają zgodne.
+
+**Pierwsze połączenie z iCloud:** przed usunięciem dotychczasowej aplikacji wyeksportuj kopię JSON w Archiwum. Utwórz oddzielny folder NWWH w głównym katalogu iCloud Drive (nie w katalogu należącym do aplikacji). Zainstaluj aktualizację, przywróć lokalny eksport w razie potrzeby, wybierz folder w Ustawienia → Kopie iCloud. Jeśli folder zawiera wcześniejsze kopie, wybierz kopię do odtworzenia lub świadomie zachowaj dane lokalne jako nową kopię. Nigdy nie zastępuj kopii pustym stanem automatycznie.
+
+Kopie są niezależnymi plikami z datą i unikalnym identyfikatorem. Aplikacja nie usuwa automatycznie historii. Po zapisie pliku sprawdza jego bajty; nie oznacza to potwierdzenia przesłania do serwera iCloud. Przed usunięciem IPA sprawdź obecność aktualnej zsynchronizowanej kopii w Plikach. Jeśli folder jest niedostępny, zapis lokalny nadal działa, a kopia oczekuje na ponowną próbę. Po ponownej instalacji wybierz ten sam folder i odtwórz kopię. Nie potrzeba CloudKit ani płatnego konta deweloperskiego. Jest to mechanizm kopii i przywracania, bez automatycznego scalania zmian z wielu urządzeń.
