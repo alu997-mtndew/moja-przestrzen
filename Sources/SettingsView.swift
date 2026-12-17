@@ -5,6 +5,7 @@ import UIKit
 struct SettingsView: View {
     @ObservedObject var data: LocalData
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var draft: AppearanceSettings
     @State private var tab = 0
     @State private var choosingFolder = false
@@ -174,7 +175,7 @@ struct SettingsView: View {
         let example = SpacePalette(settings: settings)
         let colors = example.colors(dark: theme != .soft)
         return Button {
-            withAnimation(.easeInOut(duration: 0.24)) { draft.theme = theme }
+            withAnimation(reduceMotion || draft.motion == 0 ? nil : .easeInOut(duration: 0.24 * draft.motion)) { draft.theme = theme }
         } label: {
             HStack(spacing: 12) {
                 HStack(spacing: 3) {
@@ -239,7 +240,8 @@ struct SettingsView: View {
                     Button { data.refreshSnapshots() } label: { Label("Odśwież listę kopii", systemImage: "arrow.clockwise") }
                 }
                 if data.cloudAwaitingChoice {
-                    Button("Zachowaj lokalne dane jako nową kopię") { confirmKeep = true }
+                    Button { data.refreshSnapshots() } label: { Label("Odśwież listę kopii", systemImage: "arrow.clockwise") }
+                    Button(data.cloudSnapshots.isEmpty ? "Utwórz pierwszą kopię" : "Zachowaj lokalne dane jako nową kopię") { confirmKeep = true }
                 }
                 if data.cloudConnected || data.cloudAwaitingChoice {
                     Button("Odłącz folder", role: .destructive) { data.disconnect() }

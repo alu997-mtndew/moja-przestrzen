@@ -60,7 +60,7 @@ struct HomeView: View {
     private var entryAnimation: Animation? { !shouldAnimate ? nil : .easeInOut(duration: 0.26 * animationFactor) }
 
     private var panelTransition: AnyTransition {
-        !shouldAnimate ? .identity : .offset(y: 24).combined(with: .opacity)
+        !shouldAnimate ? .identity : .offset(y: 24 * palette.motion).combined(with: .opacity)
     }
 
     var body: some View {
@@ -84,7 +84,7 @@ struct HomeView: View {
                 }
                 .transition(panelTransition)
             } else {
-                overview.transition(!shouldAnimate ? .identity : .offset(y: -18).combined(with: .opacity))
+                overview.transition(!shouldAnimate ? .identity : .offset(y: -18 * palette.motion).combined(with: .opacity))
             }
             if !expanded {
                 positionIndicator.padding(.bottom, 12)

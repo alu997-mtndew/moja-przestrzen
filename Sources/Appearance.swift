@@ -467,7 +467,7 @@ struct SectionEmblem: View {
             Image(systemName: page.symbol)
                 .font(.system(size: 40, weight: .light, design: .rounded))
                 .foregroundStyle(palette.ink)
-                .scaleEffect(selected || reduceMotion || palette.motion == 0 ? 1 : 0.78)
+                .scaleEffect(selected || reduceMotion || palette.motion == 0 ? 1 : 1 - 0.22 * palette.motion)
             ZStack {
                 Ellipse().stroke(palette.muted.opacity(0.36), lineWidth: 1)
                     .frame(width: 158, height: 121)
@@ -479,7 +479,7 @@ struct SectionEmblem: View {
                 Circle().fill(palette.ink).frame(width: 6, height: 6)
                     .offset(x: -79)
             }
-            .rotationEffect(.degrees(selected || reduceMotion || palette.motion == 0 ? -29 : -65))
+            .rotationEffect(.degrees(selected || reduceMotion || palette.motion == 0 ? -29 : -29 - 36 * palette.motion))
         }
         .frame(width: 184, height: 146)
         .animation(reduceMotion || palette.motion == 0 ? nil : .spring(response: 0.40 + 0.24 * palette.motion, dampingFraction: 0.80), value: selected)

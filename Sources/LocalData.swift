@@ -158,13 +158,11 @@ final class LocalData: ObservableObject {
                 candidate = data
                 cloudSnapshots = names
                 cloudBusy = false
-                if names.isEmpty {
-                    activateCandidate()
-                    requestBackup(force: true)
-                } else {
-                    cloudAwaitingChoice = true
-                    cloudStatus = "Znaleziono kopie — wybierz, co odtworzyć"
-                }
+                // Even an apparently empty cloud folder may still be syncing.
+                // Never promote a fresh installation to the newest snapshot
+                // without an explicit user decision.
+                cloudAwaitingChoice = true
+                cloudStatus = names.isEmpty ? "Nie znaleziono kopii — potwierdź utworzenie nowej lub odśwież" : "Znaleziono kopie — wybierz, co odtworzyć"
             } catch {
                 cloudBusy = false
                 cloudStatus = "Nie można otworzyć folderu: \(error.localizedDescription)"
@@ -207,7 +205,7 @@ final class LocalData: ObservableObject {
         Task {
             do {
                 cloudSnapshots = try await Task.detached(priority: .utility) { try CloudFiles.list(link) }.value
-                cloudStatus = cloudAwaitingChoice ? "Wybierz kopię" : "Folder dostępny"
+                cloudStatus = cloudAwaitingChoice ? (cloudSnapshots.isEmpty ? "Nie znaleziono kopii — potwierdź lub odśwież" : "Wybierz kopię") : "Folder dostępny"
             } catch {
                 cloudStatus = "Nie można odczytać kopii: \(error.localizedDescription)"
             }
