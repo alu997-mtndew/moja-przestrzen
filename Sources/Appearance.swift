@@ -2,14 +2,14 @@ import SwiftUI
 import UIKit
 
 enum SpacePalette {
-    static let background = adaptive(0xF7F4EF, 0x171C1F)
-    static let surface = adaptive(0xFFFDF9, 0x242C2F)
-    static let ink = adaptive(0x353D42, 0xF1EEE7)
+    static let background = adaptive(0xF7F4EF, 0x101A20)
+    static let surface = adaptive(0xFFFEFA, 0x1C292F)
+    static let ink = adaptive(0x1C3437, 0xF1EEE7)
     static let muted = adaptive(0x465054, 0xBAC4C3)
     static let border = adaptive(0xE5DED4, 0x3B4749)
-    static let sage = adaptive(0xB6C7B0, 0x35473C)
-    static let lavender = adaptive(0xDAD1E9, 0x453D55)
-    static let peach = adaptive(0xE6C6BE, 0x503C3B)
+    static let sage = adaptive(0xC5DECF, 0x304C46)
+    static let lavender = adaptive(0xE2DAF4, 0x443B56)
+    static let peach = adaptive(0xF5D6CA, 0x553C41)
     static let accent = adaptive(0x406052, 0xC4D9C1)
     static let destructive = adaptive(0x953E42, 0xA54B50)
 
@@ -18,14 +18,6 @@ enum SpacePalette {
         case .title, .daily, .archive: sage
         case .weekly, .ideas: lavender
         case .problems, .behavior, .commandments: peach
-        }
-    }
-
-    static func titleSurface(for segment: Segment) -> Color {
-        switch segment {
-        case .title, .daily, .archive: adaptive(0xB6C7B0, 0x293A31)
-        case .weekly, .ideas: adaptive(0xDAD1E9, 0x383145)
-        case .problems, .behavior, .commandments: adaptive(0xE6C6BE, 0x423236)
         }
     }
 
@@ -73,10 +65,10 @@ struct SpaceButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .foregroundStyle(SpacePalette.ink)
-            .background(fill, in: RoundedRectangle(cornerRadius: 16))
+            .background(fill, in: Capsule())
             .opacity(enabled ? (configuration.isPressed ? 0.76 : 1) : 0.38)
-            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.94 : 1)
+            .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.78), value: configuration.isPressed)
     }
 }
 
@@ -101,10 +93,10 @@ extension View {
         padding(16)
             .background {
                 RoundedRectangle(cornerRadius: 20).fill(fill)
-                    .shadow(color: .black.opacity(0.04), radius: 5, x: 0, y: 2)
+                    .shadow(color: .black.opacity(0.055), radius: 10, x: 0, y: 5)
             }
             .overlay {
-                RoundedRectangle(cornerRadius: 20).strokeBorder(SpacePalette.border, lineWidth: 1)
+                RoundedRectangle(cornerRadius: 20).strokeBorder(SpacePalette.border.opacity(0.7), lineWidth: 0.75)
                     .allowsHitTesting(false)
             }
     }
@@ -276,10 +268,10 @@ private final class AmbientSurface: UIView {
             let animate = animateColors && currentTheme != nil
             let bottom = background
             setColors(base, [background.cgColor, bottom.cgColor], animated: animate)
-            setColors(first, [a.withAlphaComponent(dark ? 0.37 : 0.34).cgColor,
+            setColors(first, [a.withAlphaComponent(dark ? 0.51 : 0.49).cgColor,
                               a.withAlphaComponent(0.12).cgColor,
                               a.withAlphaComponent(0).cgColor], animated: animate)
-            setColors(second, [b.withAlphaComponent(dark ? 0.29 : 0.26).cgColor,
+            setColors(second, [b.withAlphaComponent(dark ? 0.42 : 0.39).cgColor,
                                b.withAlphaComponent(0.09).cgColor,
                                b.withAlphaComponent(0).cgColor], animated: animate)
 
@@ -359,5 +351,57 @@ private final class AmbientSurface: UIView {
                 light.timeOffset = pausedTime
             }
         }
+    }
+}
+
+extension Segment {
+    var symbol: String {
+        switch self {
+        case .title: return "sparkle"
+        case .daily: return "sun.max"
+        case .weekly: return "calendar"
+        case .problems: return "moon.stars"
+        case .behavior: return "person.crop.circle"
+        case .commandments: return "heart"
+        case .ideas: return "lightbulb"
+        case .archive: return "archivebox"
+        }
+    }
+}
+
+struct SectionEmblem: View {
+    let page: Segment
+    let selected: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let tones = SpacePalette.ambientTones(for: page)
+        ZStack {
+            Circle()
+                .fill(LinearGradient(colors: [tones.first, tones.second],
+                                     startPoint: .topLeading, endPoint: .bottomTrailing))
+                .frame(width: 104, height: 104)
+                .overlay(Circle().strokeBorder(.white.opacity(0.35), lineWidth: 1))
+                .shadow(color: tones.first.opacity(0.38), radius: 16, y: 9)
+            Image(systemName: page.symbol)
+                .font(.system(size: 40, weight: .light, design: .rounded))
+                .foregroundStyle(SpacePalette.ink)
+                .scaleEffect(selected || reduceMotion ? 1 : 0.78)
+            ZStack {
+                Ellipse().stroke(SpacePalette.muted.opacity(0.36), lineWidth: 1)
+                    .frame(width: 158, height: 121)
+                Image(systemName: "sparkle")
+                    .font(.system(size: 20))
+                    .foregroundStyle(SpacePalette.ink)
+                    .background(Circle().fill(tones.second).frame(width: 24, height: 24))
+                    .offset(x: 79)
+                Circle().fill(SpacePalette.ink).frame(width: 6, height: 6)
+                    .offset(x: -79)
+            }
+            .rotationEffect(.degrees(selected || reduceMotion ? -29 : -65))
+        }
+        .frame(width: 184, height: 146)
+        .animation(reduceMotion ? nil : .spring(response: 0.58, dampingFraction: 0.80), value: selected)
+        .accessibilityHidden(true)
     }
 }

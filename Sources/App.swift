@@ -14,6 +14,7 @@ struct HomeView: View {
     @AppStorage("lastSegment") private var lastSegment = Segment.title.rawValue
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
+    @Namespace private var pageDots
     @State private var expanded = false
     @State private var now = Date()
     @State private var editor: EditorDraft?
@@ -65,6 +66,9 @@ struct HomeView: View {
                 .transition(panelTransition)
             } else {
                 overview.transition(reduceMotion ? .identity : .offset(y: -18).combined(with: .opacity))
+            }
+            if !expanded {
+                positionIndicator.padding(.bottom, 12)
             }
             // Keep the viewport height stable even while the title page is visible.
             navigation
@@ -118,7 +122,7 @@ struct HomeView: View {
             if case .failure(let error) = result { data.errorMessage = error.localizedDescription }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json], onCompletion: readBackup)
-        .alert("Moja przestrzeń", isPresented: Binding(
+        .alert(Segment.title.name, isPresented: Binding(
             get: { data.errorMessage != nil },
             set: { if !$0 { data.errorMessage = nil } }
         )) {
@@ -182,42 +186,72 @@ struct HomeView: View {
         }
     }
 
-    @ViewBuilder private func heading(_ page: Segment) -> some View {
-        if page == .title {
-            Button { go(to: .daily) } label: {
-                Text(page.name)
-                    .font(.system(.largeTitle, design: .serif).weight(.semibold))
-                    .foregroundStyle(SpacePalette.ink)
-                    .spaceTitleGlow(for: page)
-                    .multilineTextAlignment(.center)
-                    .padding(24)
-            }
-            .buttonStyle(.plain)
-            .accessibilityHint("Otwiera segment Codzienne")
-        } else {
-            VStack(spacing: 12) {
-                Text(page.name)
-                    .font(.system(.largeTitle, design: .serif).weight(.semibold))
-                    .accessibilityAddTraits(.isHeader)
-                    .foregroundStyle(SpacePalette.ink)
-                    .spaceTitleGlow(for: page)
-                if page == .daily || page == .weekly {
-                    Text((page == .daily ? Period.daily : .weekly).label(now))
-                        .font(.subheadline)
-                        .foregroundStyle(SpacePalette.muted)
+    private func heading(_ page: Segment) -> some View {
+        Button {
+            if page == .title { go(to: .daily) }
+            else if page == segment { setExpanded(true) }
+        } label: {
+            VStack(spacing: 22) {
+                if page == .title {
+                    Image("Mark")
+                        .resizable().frame(width: 108, height: 108)
+                        .clipShape(RoundedRectangle(cornerRadius: 25, style: .continuous))
+                        .shadow(color: .black.opacity(0.16), radius: 18, y: 10)
+                        .accessibilityHidden(true)
+                } else {
+                    SectionEmblem(page: page, selected: page == segment)
+                }
+                VStack(spacing: 9) {
+                    Text(page.name)
+                        .font(.system(.largeTitle, design: .serif).weight(.semibold))
+                        .foregroundStyle(SpacePalette.ink)
+                        .spaceTitleGlow(for: page)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if page == .daily || page == .weekly {
+                        Text((page == .daily ? Period.daily : .weekly).label(now))
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(SpacePalette.muted)
+                    }
                 }
             }
             .multilineTextAlignment(.center)
-            .padding(.horizontal, 24)
-            .padding(.vertical, 38)
-            .frame(maxWidth: 360)
-            .background(SpacePalette.titleSurface(for: page), in: RoundedRectangle(cornerRadius: 32))
-            .padding(.horizontal, 24)
+            .padding(.horizontal, 22)
+            .padding(.vertical, 32)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityHint(page == .title ? "Otwiera segment Codzienne" : "Otwiera wpisy")
+    }
+
+    private var positionIndicator: some View {
+        HStack(spacing: 7) {
+            ForEach(Segment.allCases) { page in
+                Circle().fill(SpacePalette.muted.opacity(0.28))
+                    .frame(width: 6, height: 6)
+                    .overlay {
+                        if segment == page {
+                            Capsule().fill(SpacePalette.accent)
+                                .frame(width: 16, height: 6)
+                                .matchedGeometryEffect(id: "position", in: pageDots)
+                        }
+                    }
+                    .padding(.horizontal, segment == page ? 5 : 0)
+            }
+        }
+        .animation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.84), value: segment)
+        .accessibilityHidden(true)
     }
 
     private var detailsHeader: some View {
         HStack(alignment: .center, spacing: 12) {
+            Image(systemName: segment.symbol)
+                .font(.headline)
+                .foregroundStyle(SpacePalette.ink)
+                .frame(width: 38, height: 38)
+                .background(SpacePalette.tint(for: segment), in: Circle())
+                .id(segment)
+                .transition(reduceMotion ? .identity : .scale(scale: 0.82).combined(with: .opacity))
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 5) {
                 Text(segment.name)
                     .font(.system(.title2, design: .serif).weight(.semibold))
